@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DLXR Login</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+
+<body class="min-h-screen bg-slate-100 text-slate-900 flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-white rounded-xl shadow-lg border border-slate-200 p-6">
+    <h1 class="text-xl font-semibold mb-1">DLXR Access</h1>
+    <p class="text-sm text-slate-500 mb-5">Identity source is Moodle. Launch chat from your Moodle course activity.</p>
+
+    <a href="{{ moodle_url }}"
+      class="block w-full text-center px-3 py-2 rounded bg-indigo-600 text-white text-sm font-medium mb-4">Open Moodle
+      Courses</a>
+
+    <div class="text-xs text-slate-500 mb-4">Direct login is disabled by default. Admin can re-enable only for
+      debugging.</div>
+
+    <div class="space-y-3">
+      <div class="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded p-3">
+        Chat and game access are now Moodle-first. Open the DLXR activity from Moodle and you'll be signed in
+        automatically.
+      </div>
+      <p id="msg" class="text-sm text-red-600"></p>
+    </div>
+
+    <p class="text-xs text-slate-500 mt-4">Expected flow: Moodle launch → DLXR SSO bridge → dashboard/chat.</p>
+  </div>
+</body>
+
+</html>

@@ -1,0 +1,271 @@
+services:
+  dlxr_db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - dlxr_pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  dlxr_redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  dlxr_api:
+    build: ./dlxr-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      dlxr_db:
+        condition: service_healthy
+      dlxr_redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME}
+      DATABASE_URL: postgresql+asyncpg://${DB_USER}:${DB_PASSWORD}@dlxr_db:5432/${DB_NAME}
+      DATABASE_URL_SYNC: postgresql+psycopg2://${DB_USER}:${DB_PASSWORD}@dlxr_db:5432/${DB_NAME}
+      REDIS_URL: ${REDIS_URL}
+      LTI_TOOL_PRIVATE_KEY_PATH: ${LTI_TOOL_PRIVATE_KEY_PATH}
+      LTI_TOOL_PUBLIC_KEY_PATH: ${LTI_TOOL_PUBLIC_KEY_PATH}
+      LTI_ISSUER: http://${DOMAIN_IP}:8080
+      LTI_AUTH_LOGIN_URL: http://${DOMAIN_IP}:8080/mod/lti/auth.php
+      LTI_AUTH_TOKEN_URL: http://${DOMAIN_IP}:8080/mod/lti/token.php
+      LTI_KEYSET_URL: http://${DOMAIN_IP}:8080/mod/lti/certs.php
+      FLASK_CHAT_BASE: http://${DOMAIN_IP}:5000
+      LRS_ENDPOINT: https://${DOMAIN_IP}/data/xAPI
+    volumes:
+      - ./dlxr-api/lti-keys:/app/lti:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8000:8000"
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+
+  flask_chat:
+    build: ./flask_chat_app
+    restart: unless-stopped
+    depends_on:
+      - dlxr_api
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      FLASK_ENV: ${FLASK_ENV}
+      FLASK_SECRET: ${FLASK_SECRET}
+      DLXR_API_BASE: ${DLXR_API_BASE}
+      ALLOW_DIRECT_CHAT_LOGIN: "false"
+      MOODLE_URL: http://${DOMAIN_IP}:8080/my/
+      MEDIAMTX_HLS_BASE: http://${MEDIAMTX_HOST}:8888
+      MEDIAMTX_API_BASE: http://${MEDIAMTX_HOST}:9997
+    ports:
+      - "5000:5000"
+
+  ll_mongo:
+    image: mongo:3.4
+    restart: unless-stopped
+    volumes:
+      - ./ll-docker/data/mongo:/data/db
+    networks:
+      default:
+        aliases:
+          - mongo
+
+
+
+  ll_xapi:
+    image: learninglocker/xapi-service:2.1.10
+    restart: unless-stopped
+    environment:
+      MONGO_URL: ${LL_MONGO_URL}
+      MONGO_DB: ${LL_MONGO_DB}
+      REDIS_URL: ${LL_REDIS_URL}
+    depends_on:
+      - ll_mongo
+      - dlxr_redis
+    volumes:
+      - ./ll-docker/data/xapi-storage:/usr/src/app/storage
+    networks:
+      default:
+        aliases:
+          - xapi
+
+  ll_api:
+    build: ./ll-docker/app
+    restart: unless-stopped
+    command: "node api/dist/server"
+    env_file:
+      - .env
+    environment:
+      DOMAIN_NAME: ${DOMAIN_IP}
+      REDIS_HOST: dlxr_redis
+      REDIS_PORT: 6379
+      REDIS_DB: 1
+    depends_on:
+      - ll_mongo
+      - dlxr_redis
+    volumes:
+      - ./ll-docker/data/app-storage:/opt/learninglocker/storage
+    networks:
+      default:
+        aliases:
+          - api
+
+  ll_ui:
+    build: ./ll-docker/app
+    restart: unless-stopped
+    command: "ui"
+    env_file:
+      - .env
+    environment:
+      DOMAIN_NAME: ${DOMAIN_IP}
+      REDIS_HOST: dlxr_redis
+      REDIS_PORT: 6379
+      REDIS_DB: 1
+    depends_on:
+      - ll_mongo
+      - dlxr_redis
+      - ll_api
+    volumes:
+      - ./ll-docker/data/app-storage:/opt/learninglocker/storage
+      - ./ll-docker/data/ui-logs:/opt/learninglocker/logs
+    networks:
+      default:
+        aliases:
+          - ui
+
+  ll_worker:
+    build: ./ll-docker/app
+    restart: unless-stopped
+    command: "node worker/dist/server"
+    env_file:
+      - .env
+    environment:
+      DOMAIN_NAME: ${DOMAIN_IP}
+      REDIS_HOST: dlxr_redis
+      REDIS_PORT: 6379
+      REDIS_DB: 1
+    depends_on:
+      - ll_mongo
+      - dlxr_redis
+    volumes:
+      - ./ll-docker/data/app-storage:/opt/learninglocker/storage
+
+  ll_nginx:
+    build: ./ll-docker/nginx
+    restart: unless-stopped
+    environment:
+      DOMAIN_NAME: ${DOMAIN_IP}
+    depends_on:
+      - ll_ui
+      - ll_xapi
+    ports:
+      - "80:80"
+      - "443:443"
+
+  moodle_mariadb:
+    image: bitnamilegacy/mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MARIADB_USER: ${MOODLE_DB_USER}
+      MARIADB_DATABASE: ${MOODLE_DB_NAME}
+      ALLOW_EMPTY_PASSWORD: ${MOODLE_DB_ALLOW_EMPTY_PASSWORD}
+    volumes:
+      - moodle_mariadb_data:/bitnami/mariadb
+
+  moodle:
+    image: bitnamilegacy/moodle:4.3
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+    environment:
+      MOODLE_DATABASE_HOST: ${MOODLE_DATABASE_HOST}
+      MOODLE_DATABASE_PORT_NUMBER: ${MOODLE_DATABASE_PORT_NUMBER}
+      MOODLE_DATABASE_USER: ${MOODLE_DB_USER}
+      MOODLE_DATABASE_NAME: ${MOODLE_DB_NAME}
+      ALLOW_EMPTY_PASSWORD: ${MOODLE_DB_ALLOW_EMPTY_PASSWORD}
+      MOODLE_URL: http://${DOMAIN_IP}:8080
+      MOODLE_SITE_NAME: ${MOODLE_SITE_NAME}
+      MOODLE_USERNAME: ${MOODLE_USERNAME}
+      MOODLE_PASSWORD: ${MOODLE_PASSWORD}
+    volumes:
+      - moodle_data:/bitnami/moodle
+      - moodledata_data:/bitnami/moodledata
+    depends_on:
+      - moodle_mariadb
+
+  moodle_config_fixer:
+    image: bitnamilegacy/moodle:4.3
+    restart: "no"
+    depends_on:
+      - moodle
+    volumes:
+      - moodle_data:/bitnami/moodle
+    command: >
+      bash -c "
+      echo 'Waiting for Moodle config.php...';
+      while [ ! -f /bitnami/moodle/config.php ]; do sleep 5; done;
+      sleep 20;
+      sed -i 's|localhost|${DOMAIN_IP}|g' /bitnami/moodle/config.php;
+      sed -i 's|127.0.0.1|${DOMAIN_IP}|g' /bitnami/moodle/config.php;
+      php /opt/bitnami/moodle/admin/tool/replace/cli/replace.php --search=http://localhost:8080 --replace=http://${DOMAIN_IP}:8080 --non-interactive;
+      php /opt/bitnami/moodle/admin/tool/replace/cli/replace.php --search=http://127.0.0.1:8080 --replace=http://${DOMAIN_IP}:8080 --non-interactive;
+      php /opt/bitnami/moodle/admin/cli/purge_caches.php;
+      echo 'Moodle database completely patched for ${DOMAIN_IP}!';
+      "
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+      - '--storage.tsdb.retention.size=500MB'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  dlxr_pgdata:
+  moodle_mariadb_data:
+  moodle_data:
+  moodledata_data:
+  prometheus_data:
+  grafana_data:

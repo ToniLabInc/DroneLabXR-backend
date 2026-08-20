@@ -1,0 +1,61 @@
+logLevel: info
+
+# Protocols & Listening Ports
+rtspAddress: :8554
+rtmpAddress: :1935
+hlsAddress: :8888
+webrtcAddress: :8889
+
+# Enable REST API on Port 9997 (used by Flask Chat App / Backend to inspect stream readiness)
+api: yes
+apiAddress: :9997
+apiAllowOrigins:
+  - "*"
+
+# Enable Prometheus Metrics on Port 9998
+metrics: yes
+metricsAddress: :9998
+
+# HLS Output Configuration
+hls: yes
+hlsVariant: lowLatency
+hlsAlwaysRemux: yes
+hlsAllowOrigins:
+  - "*"
+
+# WebRTC (WHIP Ingest & WHEP Playback) Configuration
+webrtc: yes
+webrtcEncryption: no
+webrtcAllowOrigins:
+  - "*"
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: yes
+webrtcIPsFromInterfacesList: []
+webrtcAdditionalHosts:
+  - 100.65.201.0
+
+# High-Performance Buffer & MTU Tuning
+# Protects against packet loss and IP fragmentation over Tailscale/VPN/Wi-Fi
+readBufferCount: 8192
+writeQueueSize: 8192
+udpMaxPayloadSize: 1200
+
+# Path Configuration (allows any publisher to stream session_<id>)
+paths:
+  all:
+    source: publisher
+
+# Permissions
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass: ""
+    ips: []
+    permissions:
+      - action: api
+      - action: metrics
+      - action: pprof
+      - action: read
+      - action: publish
+      - action: playback
