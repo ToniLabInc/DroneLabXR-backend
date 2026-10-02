@@ -5,7 +5,6 @@ These adapters bridge FastAPI's Request/Response with pylti1p3.
 """
 
 import json
-import logging
 
 import redis
 
@@ -21,58 +20,30 @@ from pylti1p3.message_launch import MessageLaunch
 
 from app.config import get_settings
 
-log = logging.getLogger(__name__)
-
 
 # --------------------------------------------------------------------------- #
-#  In-memory launch data cache (fine for single-instance; use Redis in prod)
+#  Redis-backed storage for OIDC state, nonces and launch data
 # --------------------------------------------------------------------------- #
-_LAUNCH_CACHE: dict[str, dict] = {}
-
-
-class _MemoryCacheWrapper:
-    def __init__(self, cache_dict: dict[str, dict]):
-        self._cache_dict = cache_dict
-
-    def get(self, key: str):
-        return self._cache_dict.get(key)
-
-    def set(self, key: str, value, exp=None):
-        self._cache_dict[key] = value
-
-
 class _RedisCacheWrapper:
     def __init__(self, client: redis.Redis):
         self._client = client
 
     def get(self, key: str):
         raw = self._client.get(key)
-        if raw is None:
-            return None
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8")
-        return json.loads(raw)
+        return None if raw is None else json.loads(raw)
 
     def set(self, key: str, value, exp=None):
-        payload = json.dumps(value)
-        if exp is not None:
-            self._client.set(key, payload, ex=exp)
-        else:
-            self._client.set(key, payload)
+        self._client.set(key, json.dumps(value), ex=exp)
 
 
-class InMemoryLaunchCache(CacheDataStorage):
-    _cache = _MemoryCacheWrapper(_LAUNCH_CACHE)
-    _lifetime = 600  # 10 min
+_redis_client: redis.Redis | None = None
 
-    def get_value(self, key):
-        return self._cache.get(key)
 
-    def set_value(self, key, value, exp=None):
-        self._cache[key] = value
-
-    def check_value(self, key):
-        return key in self._cache
+def _redis() -> redis.Redis:
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis.Redis.from_url(get_settings().redis_url, decode_responses=True)
+    return _redis_client
 
 
 # --------------------------------------------------------------------------- #
@@ -87,7 +58,7 @@ class FastAPIRequest(LTIRequest):
         super().__init__()
         self._request = request
         self._post_data = post_data or {}
-        # pylti1p3 uses sessions for OIDC state — we track in-memory
+        # pylti1p3 keeps OIDC state in its data storage (Redis); this dict is unused.
         self._session = {}
 
     def get_param(self, key):
@@ -199,55 +170,28 @@ class FastAPIMessageLaunch(MessageLaunch):
 
 
 class RedisLaunchCache(CacheDataStorage):
-    def __init__(self, redis_url: str):
+    def __init__(self):
         super().__init__()
-        client = redis.Redis.from_url(redis_url, decode_responses=True)
-        # Fail fast if Redis is unavailable so caller can fallback.
-        client.ping()
-        self._cache = _RedisCacheWrapper(client)
+        self._cache = _RedisCacheWrapper(_redis())
 
     def get_value(self, key):
-        key = self._prepare_key(key)
-        return self._cache.get(key)
+        return self._cache.get(self._prepare_key(key))
 
     def set_value(self, key, value, exp=None):
-        key = self._prepare_key(key)
-        self._cache.set(key, value, exp)
+        self._cache.set(self._prepare_key(key), value, exp)
 
     def check_value(self, key):
-        key = self._prepare_key(key)
-        return self._cache.get(key) is not None
+        return self._cache.get(self._prepare_key(key)) is not None
 
     def can_set_keys_expiration(self) -> bool:
         return True
 
 
-def get_launch_data_storage() -> CacheDataStorage:
-    settings = get_settings()
-
-    if settings.lti_state_backend.lower() == "redis":
-        try:
-            return RedisLaunchCache(settings.redis_url)
-        except Exception as exc:
-            if settings.lti_state_require_redis:
-                raise RuntimeError("Redis LTI state backend unavailable and required") from exc
-            log.exception("Redis LTI state backend unavailable, falling back to in-memory")
-
-    return InMemoryLaunchCache()
-
-
 def build_lti_services(request: FastAPIRequest):
     """Create storage, cookie service, and session service for pylti1p3."""
-    storage = get_launch_data_storage()
+    storage = RedisLaunchCache()
     cookie_service = FastAPICookieService(request)
     session_service = FastAPISessionService(request)
     session_service.set_data_storage(storage)
-
-    settings = get_settings()
-    if settings.lti_state_ttl_seconds > 0:
-        try:
-            session_service.set_launch_data_lifetime(settings.lti_state_ttl_seconds)
-        except Exception:
-            log.warning("LTI storage backend does not support custom TTL")
-
+    session_service.set_launch_data_lifetime(get_settings().lti_state_ttl_seconds)
     return storage, cookie_service, session_service

@@ -1,221 +1,495 @@
 {
-  "editable": true,
-  "id": null,
-  "title": "DLXR: MediaMTX Video Server",
+  "uid": "dlxr-mediamtx",
+  "title": "DLXR: Video server (MediaMTX)",
+  "description": "Live statistics of MediaMTX (same host).",
   "tags": [
     "dlxr",
-    "video",
-    "mediamtx",
-    "infrastructure"
+    "video"
   ],
   "timezone": "browser",
-  "schemaVersion": 38,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
   "panels": [
     {
-      "title": "Active Streams",
+      "id": 1,
       "type": "stat",
+      "title": "Live streams",
       "datasource": {
         "type": "prometheus",
-        "uid": "Prometheus"
+        "uid": "dlxr-prometheus"
       },
       "gridPos": {
-        "h": 6,
-        "w": 6,
         "x": 0,
-        "y": 0
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
-          },
-          "expr": "mediamtx_streams",
-          "legendFormat": "Streams"
-        }
-      ]
-    },
-    {
-      "title": "Connected Clients",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "Prometheus"
-      },
-      "gridPos": {
-        "h": 6,
+        "y": 0,
         "w": 6,
-        "x": 6,
-        "y": 0
+        "h": 4
       },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count(paths{state=\"ready\"}) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
       "fieldConfig": {
         "defaults": {
+          "decimals": 0,
           "color": {
-            "mode": "palette-classic"
-          }
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "expr": "mediamtx_clients",
-          "legendFormat": "Clients"
-        }
-      ]
-    },
-    {
-      "title": "Active Publishers",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "Prometheus"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 6,
-        "x": 12,
-        "y": 0
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          }
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
-          },
-          "expr": "sum(mediamtx_publishers) or vector(0)",
-          "legendFormat": "Publishers"
-        }
-      ]
-    },
-    {
-      "title": "Active Viewers (Readers)",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "Prometheus"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 6,
-        "x": 18,
-        "y": 0
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          }
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
-          },
-          "expr": "sum(mediamtx_readers) or vector(0)",
-          "legendFormat": "Viewers"
-        }
-      ]
-    },
-    {
-      "title": "Active Streams Over Time",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "Prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 6
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth"
-          }
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
-          },
-          "expr": "mediamtx_streams",
-          "legendFormat": "Streams"
-        }
-      ]
-    },
-    {
-      "title": "Network Traffic (Bytes In/Out)",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "Prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 6
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "Bps",
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth"
-          }
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
-          },
-          "expr": "rate(mediamtx_bytes_received[1m]) or vector(0)",
-          "legendFormat": "Traffic In (WHIP/RTMP Ingest)"
+          "noValue": "no data"
         },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Viewers",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "Prometheus"
+            "uid": "dlxr-prometheus"
           },
-          "expr": "rate(mediamtx_bytes_sent[1m]) or vector(0)",
-          "legendFormat": "Traffic Out (HLS/WebRTC Out)"
+          "editorMode": "code",
+          "expr": "sum(paths_readers) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "no data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Frames dropped for slow viewers (last hour)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(webrtc_sessions_outbound_frames_discarded[1h])) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "no data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "description": "Above 0 means a viewer could not keep up (its network or CPU): that viewer's picture lags or stutters."
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Publish/read authorizations (last hour)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (action, result) (increase(dlxr_mediamtx_auth_total[1h]))",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Inbound video bitrate per stream (from the headset)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "8 * rate(paths_inbound_bytes[1m]) / 1000",
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Kbits"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Outbound video bitrate per stream (to viewers)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "8 * rate(paths_outbound_bytes[1m]) / 1000",
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Kbits"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "RTP jitter of headset streams (MediaMTX, converted to ms by the API)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "dlxr_video_jitter_ms",
+          "legendFormat": "{{session_id}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "RTP packet loss of headset streams",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "100 * rate(webrtc_sessions_inbound_rtp_packets_lost{state=\"publish\"}[1m]) / (rate(webrtc_sessions_inbound_rtp_packets{state=\"publish\"}[1m]) + rate(webrtc_sessions_inbound_rtp_packets_lost{state=\"publish\"}[1m]))",
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Frames dropped for slow viewers",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "rate(webrtc_sessions_outbound_frames_discarded{state=\"read\"}[1m])",
+          "legendFormat": "{{path}} {{id}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Frames received with errors",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dlxr-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dlxr-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "rate(paths_inbound_frames_in_error[1m])",
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     }
   ]
 }

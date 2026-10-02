@@ -1,19 +1,50 @@
-from pydantic_settings import BaseSettings
+"""Runtime settings.
+
+Every value comes from the environment (root .env -> docker-compose.yml).
+No field has a default: a missing variable stops the service at start-up.
+"""
+
 from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    # -- App --
-    app_name: str
-    debug: bool
-    jwt_secret: str
-    jwt_expire_minutes: int
+    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
 
-    # -- Database --
+    api_internal_port: int
+    api_log_level: str
+
+    # Storage
     database_url: str
     database_url_sync: str
+    db_pool_size: int
+    db_pool_max_overflow: int
+    db_name: str
+    db_readonly_user: str
+    db_readonly_password: str
+    redis_url: str
 
-    # -- LTI 1.3 --
+    # Security
+    jwt_secret: str
+    jwt_expire_minutes: int
+    admin_api_token: str
+
+    # Public URLs (as seen by browsers and the headset)
+    api_public_url: str
+    dashboard_public_url: str
+    moodle_public_url: str
+    mediamtx_public_webrtc_url: str
+
+    # Moodle web service used to verify game logins
+    moodle_ws_service: str
+
+    # MediaMTX (internal)
+    mediamtx_api_url: str
+    mediamtx_hook_secret: str
+
+    # LTI 1.3
+    lti_tool_name: str
     lti_issuer: str
     lti_client_id: str
     lti_deployment_id: str
@@ -22,35 +53,43 @@ class Settings(BaseSettings):
     lti_keyset_url: str
     lti_tool_private_key_path: str
     lti_tool_public_key_path: str
-    lti_state_backend: str
     lti_state_ttl_seconds: int
-    lti_state_require_redis: bool
+    lti_grade_score_maximum: float
+    sso_code_ttl_seconds: int
 
-    # -- Shared Redis (LTI state, future queues/cache) --
-    redis_url: str
-
-    # -- Learning Locker (optional, if forwarding xAPI) --
+    # Learning Locker forwarding
     lrs_endpoint: str
     lrs_key: str
     lrs_secret: str
-    lrs_verify_tls: bool
-
-    # -- xAPI forwarding retry worker --
-    xapi_retry_enabled: bool
-    xapi_retry_interval_seconds: int
+    xapi_retry_interval_seconds: float
     xapi_retry_batch_size: int
-    xapi_retry_base_delay_seconds: int
-    xapi_retry_max_backoff_seconds: int
+    xapi_retry_base_delay_seconds: float
+    xapi_retry_max_backoff_seconds: float
+    xapi_forward_timeout_seconds: float
 
-    # -- Telemetry websocket hardening --
+    # Telemetry WebSocket
     telemetry_batch_size: int
     telemetry_flush_interval_seconds: float
-    telemetry_require_session_query: bool
+    telemetry_ping_interval_seconds: float
+    telemetry_ping_timeout_seconds: float
 
-    # -- Chat Bridge --
-    flask_chat_base: str
+    # Session lifecycle and video sampling
+    session_idle_timeout_minutes: float
+    session_max_duration_hours: float
+    session_expiry_check_interval_seconds: float
+    video_stats_poll_interval_seconds: float
 
-    model_config = {"env_file": ".env", "extra": "ignore"}
+    # KPI definitions and targets
+    kpi_success_mission_id: int
+    kpi_ttc_mission_id: int
+    kpi1_rtt_target_ms: float
+    kpi2_jitter_target_ms: float
+    kpi3_mtp_median_target_ms: float
+    kpi3_mtp_p95_target_ms: float
+    kpi4_success_rate_target_pct: float
+    kpi5_ttc_target_minutes: float
+    kpi6_sus_target: float
+    kpi_video_rtp_clock_rate: int
 
 
 @lru_cache

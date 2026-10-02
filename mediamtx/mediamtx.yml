@@ -1,0 +1,68 @@
+# MediaMTX configuration for DroneLabXR (bluenviron/mediamtx:1.21.1).
+#
+# Ports, announced IPs, the auth hook URL, log level and queue sizes are NOT
+# set here: docker-compose.yml injects them from .env as MTX_* variables
+# (MediaMTX lets every key be overridden by MTX_<KEY IN UPPERCASE>).
+#
+# Video flow:
+#   game (headset)  --WHIP-->  /session_<session_id>/whip   (publish)
+#   dashboard       --WHEP-->  /session_<session_id>/whep   (read, instructors only)
+# Every publish/read is authorized by the DLXR API (authHTTPAddress):
+#   - publish: only to session_<uuid> of an existing, open session
+#   - read:    only with a short-lived stream token issued to an instructor
+
+logDestinations: [stdout]
+logStructured: false
+
+readTimeout: 10s
+writeTimeout: 10s
+
+###############################################
+# Authentication (delegated to the DLXR API)
+authMethod: http
+authHTTPExclude:
+  # API and metrics listeners are reachable only inside the Docker network.
+  - action: api
+  - action: metrics
+
+###############################################
+# Control API (used by the dashboard and the API's video-quality sampler)
+api: true
+apiAllowOrigins: []
+
+# Prometheus metrics (scraped by Prometheus inside the Docker network)
+metrics: true
+
+pprof: false
+playback: false
+
+###############################################
+# Ingest/playback protocols: WebRTC only (WHIP publish, WHEP read).
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+webrtc: true
+webrtcEncryption: false
+# ICE over UDP only: TCP candidates add a growing delay on congested links.
+webrtcLocalTCPAddress: ""
+# Announce only the configured host IPs (MTX_WEBRTCADDITIONALHOSTS). Gathering
+# every interface of a Docker/k3d host produces dozens of unreachable
+# candidates and slows down/destabilises connection setup.
+webrtcIPsFromInterfaces: false
+webrtcIPsFromInterfacesList: []
+webrtcICEServers2: []
+webrtcHandshakeTimeout: 10s
+webrtcTrackGatherTimeout: 2s
+
+###############################################
+# Paths: only session_<uuid> names exist; anything else is rejected.
+pathDefaults:
+  source: publisher
+  overridePublisher: true
+  record: false
+
+paths:
+  "~^session_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$":

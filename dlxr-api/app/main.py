@@ -1,134 +1,90 @@
-"""DroneLabXR Telemetry API — main entry point.
+"""DroneLabXR API.
 
-Single FastAPI service that handles:
-  - /ws/telemetry          WebSocket telemetry from XR headsets
-  - /api/sessions          Session management (create, end, list)
-  - /xapi/statements       xAPI statement storage + forwarding to LRS
-  - /lti/login             LTI 1.3 OIDC login (Moodle → here)
-  - /lti/launch            LTI 1.3 resource link launch
-  - /lti/grade/{id}        LTI 1.3 grade passback to Moodle
-  - /lti/jwks              Public JWKS for Moodle verification
-  - /metrics               Prometheus metrics for Grafana
+Game (headset):   /auth/login, /api/sessions, /ws/telemetry, /xapi/statements, /data/xAPI/statements, /api/sus
+Moodle (LTI 1.3): /lti/login, /lti/launch, /lti/jwks
+Dashboard:        /auth/sso/exchange, /api/sessions (list, stream token, chat), /internal/mediamtx/auth
+Operators:        /api/runs, /api/reports, /xapi/failed, /metrics
 """
 
-import logging
 import asyncio
-from datetime import datetime, timezone, timedelta
-
+import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
-from sqlalchemy import update as sa_update
 
 from app.config import get_settings
-from app.database import engine, async_session
-from app.models.db import Session
-from app.routers import telemetry, sessions, xapi, lti, metrics, auth
-from app.services.xapi_retry_worker import run_retry_loop
+from app.database import SessionLocal, engine
+from app.redis_client import close_redis
+from app.routers import auth, lti, mediamtx_hook, metrics, reports, runs, sessions, sus, telemetry, xapi
+from app.services import xapi_forwarder
+from app.services.db_setup import prepare_database
+from app.services.sessions import close_stale_sessions
+from app.services.video import run_video_sampler
 
+settings = get_settings()
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s — %(message)s",
+    level=settings.api_log_level.upper(),
+    format="%(asctime)s %(levelname)s %(name)s - %(message)s",
 )
 log = logging.getLogger("dlxr-api")
-
-# Session auto-expiry: how old (hours) before an open session is auto-closed
-SESSION_MAX_AGE_HOURS = 2.0
-# How often (seconds) to check for stale sessions
-SESSION_EXPIRY_CHECK_INTERVAL = 600  # 10 minutes
+# Polling MediaMTX every few seconds must not flood the log.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-async def _run_session_expiry_loop(stop_event: asyncio.Event) -> None:
-    """Background task: auto-close open sessions older than SESSION_MAX_AGE_HOURS."""
-    log.info("Session expiry worker started (max_age=%sh, interval=%ds)",
-             SESSION_MAX_AGE_HOURS, SESSION_EXPIRY_CHECK_INTERVAL)
-    while not stop_event.is_set():
+class _SkipProbeRequests(logging.Filter):
+    """Drop access-log lines of container healthchecks and Prometheus scrapes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return '"GET /health ' not in message and '"GET /metrics ' not in message
+
+
+logging.getLogger("uvicorn.access").addFilter(_SkipProbeRequests())
+
+
+async def run_session_expiry(stop: asyncio.Event) -> None:
+    while not stop.is_set():
         try:
-            cutoff = datetime.now(timezone.utc) - timedelta(hours=SESSION_MAX_AGE_HOURS)
-            async with async_session() as db:
-                stmt = (
-                    sa_update(Session)
-                    .where(Session.started_at < cutoff, Session.ended_at.is_(None))
-                    .values(ended_at=datetime.now(timezone.utc))
-                )
-                result = await db.execute(stmt)
-                affected = result.rowcount
-                await db.commit()
-                if affected > 0:
-                    log.info("Auto-closed %d stale session(s) older than %s", affected, cutoff.isoformat())
+            async with SessionLocal() as db:
+                closed = await close_stale_sessions(db)
+            if closed:
+                log.info("Closed %d stale session(s) as timeout", closed)
         except Exception:
-            log.exception("Session expiry worker error")
-
-        # Sleep in short intervals so we can respond to stop_event quickly
+            log.exception("Session expiry check failed")
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=SESSION_EXPIRY_CHECK_INTERVAL)
-            break  # stop_event was set
+            await asyncio.wait_for(stop.wait(), timeout=settings.session_expiry_check_interval_seconds)
         except asyncio.TimeoutError:
-            pass  # Loop again
-
-    log.info("Session expiry worker stopped")
+            pass
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    retry_stop_event = asyncio.Event()
-    expiry_stop_event = asyncio.Event()
-    retry_task: asyncio.Task | None = None
-    expiry_task: asyncio.Task | None = None
-
-    # Schema is managed by Alembic migrations (see container command/startup scripts).
-    log.info("Starting application with Alembic-managed schema")
-
-    retry_task = asyncio.create_task(run_retry_loop(retry_stop_event))
-    expiry_task = asyncio.create_task(_run_session_expiry_loop(expiry_stop_event))
+    await prepare_database(engine)
+    await xapi_forwarder.start_client()
+    stop = asyncio.Event()
+    workers = [
+        asyncio.create_task(xapi_forwarder.run_retry_loop(stop), name="xapi-retry"),
+        asyncio.create_task(run_session_expiry(stop), name="session-expiry"),
+        asyncio.create_task(run_video_sampler(stop), name="video-sampler"),
+    ]
+    log.info("DLXR API ready")
     yield
-
-    retry_stop_event.set()
-    expiry_stop_event.set()
-    for task in [retry_task, expiry_task]:
-        if task is not None:
-            try:
-                await asyncio.wait_for(task, timeout=10)
-            except asyncio.TimeoutError:
-                log.warning("Timed out waiting for background worker shutdown")
+    stop.set()
+    await asyncio.wait(workers, timeout=10)
+    await xapi_forwarder.stop_client()
+    await close_redis()
     await engine.dispose()
 
 
-settings = get_settings()
-
 app = FastAPI(
-    title="DroneLabXR Telemetry API",
-    description="XR telemetry ingestion, xAPI storage, LTI 1.3 connector, and Prometheus metrics",
-    version="0.1.0",
+    title="DroneLabXR API",
+    description="Sessions, telemetry, measured KPIs, xAPI forwarding, LTI 1.3 and grade passback",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
-# Register routers
-app.include_router(telemetry.router)
-app.include_router(sessions.router)
-app.include_router(xapi.router)
-app.include_router(lti.router)
-app.include_router(metrics.router)
-app.include_router(auth.router)
-
-
-@app.get("/", tags=["health"])
-async def root():
-    return {
-        "service": "dlxr-api",
-        "version": "0.1.0",
-        "endpoints": [
-            "/ws/telemetry",
-            "/api/sessions",
-            "/xapi/statements",
-            "/lti/login",
-            "/lti/launch",
-            "/lti/jwks",
-            "/metrics",
-            "/auth/register",
-            "/auth/login",
-            "/auth/me",
-        ],
-    }
+for module in (auth, sessions, telemetry, xapi, lti, runs, reports, sus, mediamtx_hook, metrics):
+    app.include_router(module.router)
 
 
 @app.get("/health", tags=["health"])

@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: DroneLabXR
+    orgId: 1
+    folder: DroneLabXR
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/dlxr-dashboards

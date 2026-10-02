@@ -1,356 +1,186 @@
-"""LTI 1.3 endpoints for Moodle integration.
+"""LTI 1.3 endpoints (Moodle is the platform).
 
-Flow:
-  1. Moodle sends OIDC login init → POST /lti/login
-  2. We redirect to Moodle's auth endpoint
-  3. Moodle redirects back → POST /lti/launch
-  4. We validate the JWT, extract learner info, create a session
-  5. When learner finishes → POST /lti/grade  pushes score to Moodle
-
-Moodle configuration:
-  - Tool URL:  https://<your-domain>/lti/launch
-  - Login URL: https://<your-domain>/lti/login
-  - JWKS URL:  https://<your-domain>/lti/jwks
+  1. Moodle -> GET/POST /lti/login        OIDC login initiation
+  2. Moodle -> POST /lti/launch           signed id_token
+       instructor -> one-time code -> supervisor dashboard (/sso?code=...)
+       learner    -> page "open the game on the headset" (+ SUS questionnaire link)
+  3. Moodle -> GET /lti/jwks              tool public key
+  Grades are pushed when the game ends a session (app/lti/grades.py);
+  POST /lti/grade/{session_id} re-sends one manually.
 """
 
+import html
+import json
 import logging
-import os
+import secrets
 import uuid
-from urllib.parse import urlencode
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Request, Depends, HTTPException
-from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from pylti1p3.grade import Grade
-from pylti1p3.lineitem import LineItem
 
-from app.auth import hash_password, create_access_token
-from app.database import get_db
-from app.models.db import Session, User
-from app.lti.tool_config import DLXRToolConfig
-from app.lti.adapters import (
-    FastAPIRequest,
-    FastAPYOIDCLogin,
-    FastAPIMessageLaunch,
-    build_lti_services,
-)
+from app.auth import TOKEN_SUS, Staff, create_token, require_staff
 from app.config import get_settings
-from app.services.metrics import LTI_LAUNCHES, LTI_GRADE_PUSHES
+from app.database import get_db
+from app.lti.adapters import FastAPIMessageLaunch, FastAPIRequest, FastAPYOIDCLogin, build_lti_services
+from app.lti.grades import push_session_grade
+from app.lti.tool_config import get_tool_config
+from app.models.db import ROLE_INSTRUCTOR, ROLE_LEARNER, LtiLaunchContext, Session
+from app.redis_client import redis_client
+from app.routers.auth import SSO_KEY, upsert_moodle_user
+from app.services.metrics import LTI_LAUNCHES
 
 router = APIRouter(prefix="/lti", tags=["lti"])
 log = logging.getLogger(__name__)
 
+CLAIM = "https://purl.imsglobal.org/spec/lti/claim/"
+AGS_CLAIM = "https://purl.imsglobal.org/spec/lti-ags/claim/endpoint"
+INSTRUCTOR_ROLES = (
+    "membership#Instructor",
+    "membership#Administrator",
+    "institution/person#Administrator",
+    "system/person#Administrator",
+)
+SUS_LINK_DAYS = 14
 
-# --------------------------------------------------------------------------- #
-#  Helpers
-# --------------------------------------------------------------------------- #
-async def _get_tool_config() -> DLXRToolConfig:
-    """Build tool config from settings (single platform for now)."""
-    settings = get_settings()
-    platforms = [
-        {
-            "issuer": settings.lti_issuer,
-            "client_id": settings.lti_client_id,
-            "deployment_id": settings.lti_deployment_id,
-            "auth_login_url": settings.lti_auth_login_url,
-            "auth_token_url": settings.lti_auth_token_url,
-            "keyset_url": settings.lti_keyset_url,
-        }
-    ]
-    return DLXRToolConfig(
-        platforms=platforms,
-        private_key_path=settings.lti_tool_private_key_path,
-        public_key_path=settings.lti_tool_public_key_path,
+
+@router.get("/login")
+@router.post("/login")
+async def lti_login(request: Request):
+    form = dict(await request.form()) if request.method == "POST" else {}
+    lti_request = FastAPIRequest(request, post_data=form)
+    _, cookie_service, session_service = build_lti_services(lti_request)
+    oidc = FastAPYOIDCLogin(
+        lti_request, get_tool_config(), cookie_service=cookie_service, session_service=session_service
     )
+    try:
+        return oidc.redirect(f"{get_settings().api_public_url.rstrip('/')}/lti/launch")
+    except Exception as exc:
+        settings = get_settings()
+        received = lti_request.get_param("iss"), lti_request.get_param("client_id")
+        log.warning("LTI login failed: %s (received iss=%s client_id=%s)", exc, *received)
+        raise HTTPException(
+            400,
+            f"LTI login initiation failed: {exc}. Expected issuer {settings.lti_issuer} and client id "
+            f"{settings.lti_client_id}; received issuer {received[0]} and client id {received[1]}.",
+        )
 
 
-def _get_launch(request: FastAPIRequest, tool_config: DLXRToolConfig) -> FastAPIMessageLaunch:
-    cache, cookie_service, session_service = build_lti_services(request)
-    return FastAPIMessageLaunch(
-        request,
-        tool_config,
+def _learner_page(name: str, sus_url: str) -> str:
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DroneLabXR</title>
+<style>
+body{{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f3f4f6;color:#1f2937;
+display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}}
+.card{{background:#fff;padding:2rem;border-radius:1rem;box-shadow:0 10px 15px -3px rgba(0,0,0,.1);max-width:30rem}}
+h1{{font-size:1.4rem;margin:0 0 .75rem}} p{{color:#4b5563;line-height:1.5}}
+a.button{{display:inline-block;margin-top:.5rem;background:#4f46e5;color:#fff;padding:.6rem 1rem;
+border-radius:.5rem;text-decoration:none}}
+</style></head><body><div class="card">
+<h1>You are registered, {html.escape(name)}</h1>
+<p>Your grades from the DroneLabXR missions will be sent to this Moodle course.</p>
+<p>Put on the headset, open <strong>DroneLabXR</strong> and log in with your
+<strong>Moodle username (or e-mail) and password</strong>.</p>
+<p>After playing, please answer the short usability questionnaire (10 questions):</p>
+<a class="button" href="{html.escape(sus_url)}">Usability questionnaire</a>
+</div></body></html>"""
+
+
+@router.post("/launch", name="lti_launch")
+async def lti_launch(request: Request, db: AsyncSession = Depends(get_db)):
+    settings = get_settings()
+    lti_request = FastAPIRequest(request, post_data=dict(await request.form()))
+    cache, cookie_service, session_service = build_lti_services(lti_request)
+    launch = FastAPIMessageLaunch(
+        lti_request,
+        get_tool_config(),
         launch_data_storage=cache,
         cookie_service=cookie_service,
         session_service=session_service,
     )
+    try:
+        data = launch.validate().get_launch_data()
+    except Exception as exc:
+        log.warning("LTI launch validation failed: %s", exc)
+        raise HTTPException(400, f"LTI launch validation failed: {exc}")
 
+    email = (data.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(400, "Moodle did not send the user's e-mail (enable 'Share launcher's email' for the tool)")
+    sub = str(data.get("sub") or "")
+    name = data.get("name") or email
+    roles = data.get(CLAIM + "roles") or []
+    is_instructor = any(role.endswith(suffix) for role in roles for suffix in INSTRUCTOR_ROLES)
+    context_claim = data.get(CLAIM + "context") or {}
+    resource_link = data.get(CLAIM + "resource_link") or {}
+    if not resource_link.get("id"):
+        raise HTTPException(400, "LTI launch without resource link")
+    ags = data.get(AGS_CLAIM) or {}
 
-# --------------------------------------------------------------------------- #
-#  OIDC Login Initiation  (Moodle hits this first)
-# --------------------------------------------------------------------------- #
-@router.post("/login")
-@router.get("/login")
-async def lti_login(request: Request):
-    """Handle OIDC login initiation from Moodle."""
-    form_data = {}
-    if request.method == "POST":
-        form_data = dict(await request.form())
-
-    lti_request = FastAPIRequest(request, post_data=form_data)
-    tool_config = await _get_tool_config()
-    _, cookie_service, session_service = build_lti_services(lti_request)
-
-    oidc = FastAPYOIDCLogin(
-        lti_request,
-        tool_config,
-        cookie_service=cookie_service,
-        session_service=session_service,
+    user = await upsert_moodle_user(
+        db, email=email, display_name=name, moodle_user_id=int(sub) if sub.isdigit() else None, username=None
     )
+    user.role = ROLE_INSTRUCTOR if is_instructor else ROLE_LEARNER
+    user.last_login_at = datetime.now(timezone.utc)
+    await db.flush()
 
-    # FastAPYOIDCLogin returns a FastAPI-compatible redirect response.
-    # If required OIDC params are missing, surface as 400 instead of 500.
-    try:
-        target_url = str(request.url_for("lti_launch"))
-        return oidc.redirect(target_url)
-    except Exception as exc:
-        iss = request.query_params.get("iss")
-        client_id = request.query_params.get("client_id")
-        if request.method == "POST":
-            form = await request.form()
-            iss = iss or form.get("iss")
-            client_id = client_id or form.get("client_id")
-        log.warning("LTI login initiation failed: %s. Expected ISS: %s. Received ISS: %s, Client_ID: %s", exc, list(tool_config._configs.keys()), iss, client_id)
-        raise HTTPException(status_code=400, detail=f"LTI login initiation failed: {exc}. Expected ISS=100.112.191.22:8080. Received iss={iss}, client_id={client_id}")
-
-
-# --------------------------------------------------------------------------- #
-#  Launch  (Moodle redirects back here with the JWT)
-# --------------------------------------------------------------------------- #
-@router.post("/launch", name="lti_launch")
-async def lti_launch(request: Request, db: AsyncSession = Depends(get_db)):
-    """Handle the LTI 1.3 resource link launch.
-
-    Extracts learner identity, creates a session, and returns
-    a page that the XR app can use to start the mission.
-    """
-    form_data = dict(await request.form())
-    lti_request = FastAPIRequest(request, post_data=form_data)
-    tool_config = await _get_tool_config()
-
-    try:
-        launch = _get_launch(lti_request, tool_config).validate()
-        launch_data = launch.get_launch_data()
-    except Exception as exc:
-        log.exception("LTI launch validation failed")
-        raise HTTPException(400, f"LTI launch validation failed: {exc} | Payload: {form_data}")
-
-    # Extract learner info from the launch
-    learner_email = (launch_data.get("email") or "").strip().lower()
-    learner_name = launch_data.get("name", "unknown")
-    learner_sub = launch_data.get("sub", "")
-    learner_id = learner_email or learner_sub or learner_name
-    launch_id = launch.get_launch_id()
-
-    # Check roles to authorize as instructor/admin
-    roles = launch_data.get("https://purl.imsglobal.org/spec/lti/claim/roles", [])
-    is_authorized = any(
-        "Instructor" in role or "Administrator" in role or "Manager" in role 
-        for role in roles
-    )
-
-    # Extract mission from custom params (set in Moodle activity config)
-    custom = launch_data.get("https://purl.imsglobal.org/spec/lti/claim/custom", {})
-    mission_id = int(custom.get("mission_id", 1))
-
-    context_claim = launch_data.get("https://purl.imsglobal.org/spec/lti/claim/context", {})
-    course_context_id = str(context_claim.get("id") or custom.get("course_id") or f"mission-{mission_id}")
-    course_title = context_claim.get("title") or context_claim.get("label") or f"Course {course_context_id}"
-
-    # Get lineitem URL for grade passback (if AGS is available)
-    lineitem_url = None
-    ags_claim = launch_data.get("https://purl.imsglobal.org/spec/lti-ags/claim/endpoint", {})
-    if ags_claim:
-        lineitem_url = ags_claim.get("lineitem")
-
-    # Link launch to shared user identity (create local user if first Moodle launch).
-    # Moodle is source-of-truth; every launch should map to one DLXR identity.
-    resolved_email = learner_email or f"lti-{learner_sub[:16]}@lti.local"
-    existing_user = await db.execute(select(User).where(User.email == resolved_email))
-    user = existing_user.scalar_one_or_none()
-    if user is None:
-        user = User(
-            email=resolved_email,
-            display_name=learner_name,
-            # Password is not used for Moodle-first flow; keep random strong hash.
-            password_hash=hash_password(uuid.uuid4().hex + uuid.uuid4().hex),
+    context = (
+        await db.execute(
+            select(LtiLaunchContext).where(
+                LtiLaunchContext.user_id == user.id,
+                LtiLaunchContext.resource_link_id == str(resource_link["id"]),
+            )
         )
-        db.add(user)
-        await db.flush()
-    user_id = user.id
+    ).scalar_one_or_none()
+    if context is None:
+        context = LtiLaunchContext(user_id=user.id, resource_link_id=str(resource_link["id"]))
+        db.add(context)
+    context.lti_user_sub = sub
+    context.course_context_id = str(context_claim.get("id")) if context_claim.get("id") else None
+    context.course_title = context_claim.get("title") or context_claim.get("label")
+    context.ags_lineitems_url = ags.get("lineitems")
+    context.ags_scopes = ags.get("scope") or []
+    context.roles = roles
+    context.last_launch_at = datetime.now(timezone.utc)
+    await db.commit()
 
-    if is_authorized:
-        # Teacher/Admin: Hand off to the Flask supervisor dashboard via SSO.
-        # We do NOT create a gameplay training session for teachers.
-        token = create_access_token(str(user.id), expires_minutes=get_settings().jwt_expire_minutes)
-        chat_base = get_settings().flask_chat_base.rstrip("/")
-        sso_query = urlencode({
-            "token": token,
-            "course": course_context_id,
-            "course_title": course_title,
-            "mission_id": mission_id,
-        })
-        log.info("LTI launch for teacher: user=%s", learner_id)
-        return RedirectResponse(url=f"{chat_base}/sso-login?{sso_query}", status_code=302)
-    else:
-        # Student/Learner: Create a training session in the database
-        session = Session(
-            learner_id=learner_id,
-            mission_id=mission_id,
-            user_id=user_id,
-            lti_lineitem_url=lineitem_url,
-            lti_launch_id=launch_id,
-            lti_user_sub=learner_sub or learner_id,
+    LTI_LAUNCHES.labels(role=user.role).inc()
+    log.info("LTI launch: user=%s role=%s course=%s", email, user.role, context.course_title)
+
+    if is_instructor:
+        code = secrets.token_urlsafe(32)
+        await redis_client().set(
+            SSO_KEY.format(code),
+            json.dumps({"user_id": str(user.id), "course_title": context.course_title}),
+            ex=settings.sso_code_ttl_seconds,
         )
-        db.add(session)
-        await db.commit()
-        await db.refresh(session)
+        return RedirectResponse(f"{settings.dashboard_public_url.rstrip('/')}/sso?code={code}", status_code=302)
 
-        LTI_LAUNCHES.inc()
-        log.info("LTI launch for student: learner=%s mission=%d session=%s", learner_id, mission_id, session.id)
-
-        # Show a friendly HTML landing page for students to launch in VR
-        html_content = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>DLXR Launch Success</title>
-            <style>
-                body {
-                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                    background-color: #f3f4f6;
-                    color: #1f2937;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    min-height: 100vh;
-                    margin: 0;
-                }
-                .card {
-                    background-color: #ffffff;
-                    padding: 2.5rem;
-                    border-radius: 1rem;
-                    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-                    max-width: 450px;
-                    width: 100%;
-                    text-align: center;
-                }
-                .icon {
-                    width: 64px;
-                    height: 64px;
-                    background-color: #ecfdf5;
-                    color: #10b981;
-                    border-radius: 50%;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    margin: 0 auto 1.5rem;
-                }
-                h2 {
-                    margin-top: 0;
-                    margin-bottom: 0.5rem;
-                    font-size: 1.5rem;
-                    font-weight: 700;
-                }
-                p {
-                    color: #4b5563;
-                    font-size: 0.95rem;
-                    line-height: 1.5;
-                    margin-bottom: 1.5rem;
-                }
-            </style>
-        </head>
-        <body>
-            <div class="card">
-                <div class="icon">
-                    <svg style="width: 32px; height: 32px;" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
-                    </svg>
-                </div>
-                <h2>Launch Successful!</h2>
-                <p>Your Moodle session has been successfully registered for Grade Passback.</p>
-                <p>Please open the <strong>DroneLabXR</strong> application on your VR headset, log in using your student account, and start the mission.</p>
-            </div>
-        </body>
-        </html>
-        """
-        return HTMLResponse(content=html_content, status_code=200)
+    sus_token = create_token(user.id, TOKEN_SUS, SUS_LINK_DAYS * 24 * 60)
+    sus_url = f"{settings.api_public_url.rstrip('/')}/sus?t={sus_token}"
+    return HTMLResponse(_learner_page(name, sus_url))
 
 
-# --------------------------------------------------------------------------- #
-#  Grade Passback  (called when learner finishes a mission)
-# --------------------------------------------------------------------------- #
-@router.post("/grade/{session_id}")
-async def lti_push_grade(session_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
-    """Push the session score back to Moodle via LTI Assignment and Grade Services.
-
-    Called by the API when a session ends with a score, or manually.
-    """
-    session = await db.get(Session, session_id)
-    if not session:
-        raise HTTPException(404, "Session not found")
-    if not session.lti_lineitem_url:
-        raise HTTPException(400, "No LTI lineitem URL — session was not launched via LTI")
-    if session.score is None:
-        raise HTTPException(400, "Session has no score yet")
-    if not session.lti_launch_id:
-        raise HTTPException(400, "No cached LTI launch found for this session")
-
-    tool_config = await _get_tool_config()
-    lti_request = FastAPIRequest(request, post_data={})
-    cache, cookie_service, session_service = build_lti_services(lti_request)
-
-    try:
-        launch = FastAPIMessageLaunch.from_cache(
-            session.lti_launch_id,
-            lti_request,
-            tool_config,
-            launch_data_storage=cache,
-            cookie_service=cookie_service,
-            session_service=session_service,
-        )
-        if not launch.has_ags():
-            raise HTTPException(400, "LTI launch does not include AGS claims/scopes")
-
-        ags = launch.get_ags()
-        if not ags.can_put_grade():
-            raise HTTPException(403, "LTI launch missing score scope for grade passback")
-
-        grade = Grade()
-        grade.set_score_given(session.score)
-        grade.set_score_maximum(100.0)
-        grade.set_activity_progress("Completed" if session.completed else "InProgress")
-        grade.set_grading_progress("FullyGraded" if session.completed else "Pending")
-        grade.set_user_id(session.lti_user_sub or session.learner_id)
-
-        lineitem = LineItem({"id": session.lti_lineitem_url})
-        ags_response = ags.put_grade(grade, lineitem=lineitem)
-
-        LTI_GRADE_PUSHES.inc()
-        log.info("Grade pushed for session %s: score=%s", session_id, session.score)
-
-        return JSONResponse(
-            {
-                "status": "ok",
-                "score": session.score,
-                "lineitem": session.lti_lineitem_url,
-                "ags_response": ags_response.get("status_code") if isinstance(ags_response, dict) else None,
-            },
-            status_code=200,
-        )
-
-    except Exception as exc:
-        log.exception("Failed to push grade to Moodle")
-        raise HTTPException(502, f"Grade push failed: {exc}")
-
-
-# --------------------------------------------------------------------------- #
-#  JWKS  (Moodle fetches this to verify our signatures)
-# --------------------------------------------------------------------------- #
 @router.get("/jwks")
 async def lti_jwks():
-    """Public JSON Web Key Set — Moodle uses this to verify tool signatures."""
-    tool_config = await _get_tool_config()
-    return JSONResponse(tool_config.get_jwks())
+    return JSONResponse(get_tool_config().get_jwks())
+
+
+@router.post("/grade/{session_id}")
+async def lti_regrade(
+    session_id: uuid.UUID,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    staff: Staff = Depends(require_staff),
+):
+    """Re-send the grade of an ended session to Moodle (result in grade_status)."""
+    session = await db.get(Session, session_id)
+    if session is None:
+        raise HTTPException(404, "Session not found")
+    if session.ended_at is None or session.score is None:
+        raise HTTPException(409, "Session is not ended with a score")
+    background.add_task(push_session_grade, session_id)
+    return {"status": "scheduled", "session_id": str(session_id)}

@@ -1,166 +1,191 @@
-"""xAPI statement storage endpoint.
+"""xAPI statements.
 
-Accepts xAPI statements from the Unity XR app (or any xAPI producer),
-stores them locally in PostgreSQL, and optionally forwards them to
-Learning Locker if configured.
+Two ways in, same storage:
+  POST /xapi/statements          {"session_id": ..., "statement": {...}}      (Bearer access token)
+  POST /data/xAPI/statements     plain xAPI (one statement or a list)         (Basic LRS_KEY:LRS_SECRET or Bearer)
+Every statement is stored in PostgreSQL first, gets a stable id (and
+context.registration = session id when known), and is forwarded to Learning
+Locker in the background; failures are retried.
 """
 
+import base64
+import hmac
 import logging
+import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import Staff, bearer_token, current_user, require_staff, user_from_access_token
 from app.config import get_settings
 from app.database import get_db
-from app.models.db import XAPIStatement
+from app.models.db import ROLE_INSTRUCTOR, Session, User, XAPIStatement
 from app.models.schemas import XAPIStatementIn, XAPIStatementOut
-from app.services.metrics import XAPI_STATEMENTS
-from app.services.xapi_forwarder import forward_statement
+from app.services.metrics import XAPI_RECEIVED
+from app.services.sessions import touch_sessions
+from app.services.xapi_forwarder import forward_now, retry_pending_once
 
-router = APIRouter(prefix="/xapi", tags=["xapi"])
+router = APIRouter(tags=["xapi"])
 log = logging.getLogger(__name__)
 
+XAPI_VERSION_HEADER = {"X-Experience-API-Version": "1.0.3"}
 
-def _extract_fields(stmt: dict) -> dict:
-    """Pull denormalised fields from an xAPI statement for fast querying."""
-    actor_mbox = None
-    verb_id = None
-    object_id = None
 
-    actor = stmt.get("actor", {})
+def _actor_key(actor: dict) -> str | None:
     if "mbox" in actor:
-        actor_mbox = actor["mbox"]
-    elif "account" in actor:
-        actor_mbox = actor["account"].get("name")
-
-    verb = stmt.get("verb", {})
-    verb_id = verb.get("id")
-
-    obj = stmt.get("object", {})
-    object_id = obj.get("id")
-
-    return {"actor_mbox": actor_mbox, "verb_id": verb_id, "object_id": object_id}
+        return actor["mbox"]
+    account = actor.get("account") or {}
+    return account.get("name")
 
 
-@router.post("/statements", response_model=XAPIStatementOut, status_code=201)
-async def store_statement(body: XAPIStatementIn, db: AsyncSession = Depends(get_db)):
-    """Store an xAPI statement.
-
-    The Unity app sends these when a learner completes an action
-    (mission started, checkpoint reached, mission completed, etc.).
-    """
-    fields = _extract_fields(body.statement)
-
-    record = XAPIStatement(
-        session_id=body.session_id,
-        statement=body.statement,
-        **fields,
+async def _prepare(db: AsyncSession, statement: dict, session: Session | None) -> XAPIStatement:
+    if not isinstance(statement, dict) or not all(k in statement for k in ("actor", "verb", "object")):
+        raise HTTPException(400, "An xAPI statement needs actor, verb and object")
+    statement = dict(statement)
+    try:
+        statement_id = uuid.UUID(str(statement["id"])) if statement.get("id") else uuid.uuid4()
+    except ValueError:
+        raise HTTPException(400, "statement id must be a UUID")
+    if await db.get(XAPIStatement, statement_id) is not None:
+        raise HTTPException(409, f"Statement {statement_id} was already received")
+    statement["id"] = str(statement_id)
+    statement.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
+    if session is not None:
+        context = dict(statement.get("context") or {})
+        context.setdefault("registration", str(session.id))
+        statement["context"] = context
+    actor, verb, obj = statement.get("actor") or {}, statement.get("verb") or {}, statement.get("object") or {}
+    XAPI_RECEIVED.inc()
+    return XAPIStatement(
+        id=statement_id,
+        session_id=session.id if session else None,
+        statement=statement,
+        actor_mbox=_actor_key(actor) if isinstance(actor, dict) else None,
+        verb_id=verb.get("id") if isinstance(verb, dict) else None,
+        object_id=obj.get("id") if isinstance(obj, dict) else None,
     )
+
+
+@router.post("/xapi/statements", response_model=XAPIStatementOut, status_code=201)
+async def store_statement(
+    body: XAPIStatementIn,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    session = None
+    if body.session_id is not None:
+        session = await db.get(Session, body.session_id)
+        if session is None:
+            raise HTTPException(404, "Session not found")
+        if session.user_id != user.id and user.role != ROLE_INSTRUCTOR:
+            raise HTTPException(403, "This session belongs to another user")
+    record = await _prepare(db, body.statement, session)
     db.add(record)
+    if session is not None:
+        await touch_sessions(db, {session.id})
     await db.commit()
     await db.refresh(record)
-
-    XAPI_STATEMENTS.inc()
-    log.info("xAPI statement stored: %s verb=%s", record.id, fields.get("verb_id"))
-
-    # Forward to Learning Locker if configured
-    settings = get_settings()
-    if settings.lrs_endpoint:
-        success, error = await forward_statement(body.statement, settings)
-        record.lrs_attempts = (record.lrs_attempts or 0) + 1
-        record.lrs_last_attempt_at = datetime.now(timezone.utc)
-        if success:
-            record.lrs_forwarded = True
-            record.lrs_forwarded_at = datetime.now(timezone.utc)
-            record.lrs_last_error = None
-        else:
-            record.lrs_forwarded = False
-            record.lrs_last_error = error
-        await db.commit()
-        await db.refresh(record)
-
+    background.add_task(forward_now, [record.id])
     return record
 
 
-@router.get("/statements", response_model=list[XAPIStatementOut])
+def _basic_lrs_credentials_ok(request: Request) -> bool:
+    header = request.headers.get("authorization", "")
+    if not header.lower().startswith("basic "):
+        return False
+    try:
+        key, _, secret = base64.b64decode(header.split(" ", 1)[1]).decode().partition(":")
+    except ValueError:
+        return False
+    settings = get_settings()
+    return hmac.compare_digest(key, settings.lrs_key) and hmac.compare_digest(secret, settings.lrs_secret)
+
+
+@router.post("/data/xAPI/statements", tags=["xapi"])
+async def lrs_compatible_statements(
+    request: Request, background: BackgroundTasks, db: AsyncSession = Depends(get_db)
+):
+    """xAPI-compatible endpoint: store (and forward) one statement or a list of statements.
+
+    The session is taken from context.registration when it is a known session id.
+    """
+    user = await user_from_access_token(bearer_token(request.headers), db)
+    if user is None and not _basic_lrs_credentials_ok(request):
+        return JSONResponse({"error": "Basic LRS credentials or Bearer access token required"},
+                            status_code=401, headers={"WWW-Authenticate": 'Basic realm="DLXR xAPI"'})
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "Body must be JSON")
+    statements = body if isinstance(body, list) else [body]
+    records = []
+    seen_ids = set()
+    for statement in statements:
+        session = None
+        registration = ((statement or {}).get("context") or {}).get("registration")
+        if registration:
+            try:
+                session = await db.get(Session, uuid.UUID(str(registration)))
+            except ValueError:
+                session = None
+            if session is not None and user is not None and session.user_id != user.id and user.role != ROLE_INSTRUCTOR:
+                raise HTTPException(403, "context.registration is a session of another user")
+        record = await _prepare(db, statement, session)
+        if record.id in seen_ids:
+            raise HTTPException(400, f"Statement id {record.id} appears twice in the request")
+        seen_ids.add(record.id)
+        records.append(record)
+    db.add_all(records)
+    await touch_sessions(db, {r.session_id for r in records if r.session_id})
+    await db.commit()
+    background.add_task(forward_now, [r.id for r in records])
+    return JSONResponse([str(r.id) for r in records], headers=XAPI_VERSION_HEADER)
+
+
+@router.get("/data/xAPI/about", tags=["xapi"])
+async def lrs_about():
+    return JSONResponse({"version": ["1.0.3"]}, headers=XAPI_VERSION_HEADER)
+
+
+@router.get("/xapi/statements", response_model=list[XAPIStatementOut])
 async def list_statements(
     actor: str | None = None,
     verb: str | None = None,
+    session_id: uuid.UUID | None = None,
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
+    staff: Staff = Depends(require_staff),
 ):
-    """Query stored xAPI statements."""
-    stmt = select(XAPIStatement).order_by(XAPIStatement.stored_at.desc()).limit(min(limit, 200))
+    stmt = select(XAPIStatement).order_by(XAPIStatement.stored_at.desc()).limit(max(1, min(limit, 500)))
     if actor:
         stmt = stmt.where(XAPIStatement.actor_mbox == actor)
     if verb:
         stmt = stmt.where(XAPIStatement.verb_id == verb)
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    if session_id:
+        stmt = stmt.where(XAPIStatement.session_id == session_id)
+    return (await db.execute(stmt)).scalars().all()
 
 
-@router.get("/failed", response_model=list[XAPIStatementOut])
-async def list_failed_statements(
-    limit: int = 100,
-    db: AsyncSession = Depends(get_db),
-):
-    """List xAPI statements that are not yet forwarded to the configured LRS."""
+@router.get("/xapi/failed", response_model=list[XAPIStatementOut])
+async def list_unforwarded(limit: int = 100, db: AsyncSession = Depends(get_db), staff: Staff = Depends(require_staff)):
+    """Statements not (yet) accepted by Learning Locker, including rejected ones."""
     stmt = (
         select(XAPIStatement)
         .where(XAPIStatement.lrs_forwarded.is_(False))
         .order_by(XAPIStatement.stored_at.asc())
-        .limit(min(limit, 500))
+        .limit(max(1, min(limit, 500)))
     )
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    return (await db.execute(stmt)).scalars().all()
 
 
-@router.post("/retry-failed")
-async def retry_failed_statements(
-    limit: int = 100,
-    db: AsyncSession = Depends(get_db),
-):
-    """Retry forwarding failed xAPI statements to Learning Locker."""
-    settings = get_settings()
-    if not settings.lrs_endpoint:
-        raise HTTPException(400, "LRS forwarding is not configured")
+@router.post("/xapi/retry-failed")
+async def retry_now(include_rejected: bool = False, staff: Staff = Depends(require_staff)):
+    """Run one retry batch now (normally automatic every XAPI_RETRY_INTERVAL_SECONDS).
 
-    stmt = (
-        select(XAPIStatement)
-        .where(XAPIStatement.lrs_forwarded.is_(False))
-        .order_by(XAPIStatement.stored_at.asc())
-        .limit(min(limit, 500))
-    )
-    result = await db.execute(stmt)
-    records = result.scalars().all()
-
-    retried = 0
-    forwarded = 0
-    failed = 0
-
-    for record in records:
-        retried += 1
-        success, error = await forward_statement(record.statement, settings)
-        record.lrs_attempts = (record.lrs_attempts or 0) + 1
-        record.lrs_last_attempt_at = datetime.now(timezone.utc)
-
-        if success:
-            record.lrs_forwarded = True
-            record.lrs_forwarded_at = datetime.now(timezone.utc)
-            record.lrs_last_error = None
-            forwarded += 1
-        else:
-            record.lrs_forwarded = False
-            record.lrs_last_error = error
-            failed += 1
-
-    await db.commit()
-
-    return {
-        "status": "ok",
-        "retried": retried,
-        "forwarded": forwarded,
-        "failed": failed,
-    }
+    include_rejected=true also re-sends statements the LRS rejected before.
+    """
+    return await retry_pending_once(include_rejected=include_rejected)

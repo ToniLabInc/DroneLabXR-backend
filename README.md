@@ -1,501 +1,181 @@
-# DLXRPROJECT Documentation
+# DroneLabXR backend
 
-This is the single top-level documentation file for the workspace.
+Backend of the DroneLabXR VR serious game (Meta Quest 3S): Moodle course with LTI 1.3 single sign-on and grade
+passback, gameplay sessions, telemetry, live video of the headset view, chat between professor and learner, xAPI
+learning records, and **measured** KPIs (network RTT, jitter, motion-to-photon, success rate, time-to-competence, SUS).
 
-It describes:
-- system architecture,
-- deployment and runtime setup,
-- professor workflow (session list -> chat/video room),
-- Unity integration contract,
-- endpoint usage and grading flow,
-- observability and monitoring,
-- component ownership.
+Everything runs with Docker Compose on one machine (the game runs on the headset). Every setting lives in `.env`.
 
-## 1. System Overview
+| Document | For |
+|---|---|
+| [docs/MANUAL_STEPS.md](docs/MANUAL_STEPS.md) | what a person has to do on a new machine and around the deployment |
+| [docs/GAME_DEVELOPER_GUIDE.md](docs/GAME_DEVELOPER_GUIDE.md) | the Unity developer: addresses, ports, every call the game makes |
+| [docs/METRICS.md](docs/METRICS.md) | how each KPI is measured and the workflow for tests and pilots |
 
-DLXRPROJECT combines these runtime components:
-
-- `dlxr-api` (FastAPI): identity, sessions, telemetry, xAPI ingestion/forwarding, LTI, grade passback, metrics
-- `flask_chat_app` (Flask + Socket.IO): professor dashboard, chat rooms, live stream playback
-- `ll-docker` (Learning Locker): LRS/xAPI store served behind nginx
-- MediaMTX: WebRTC/RTMP ingest and HLS playback for gameplay video
-- Moodle (Bitnami): LMS and LTI platform
-- PostgreSQL/Redis/Mongo/MariaDB: storage and state services used by the components above
-- Prometheus + Grafana: observability stack — scrapes all services, databases, and host metrics
-
-## 2. Project Structure
+## 1. What runs
 
 ```
-DLXRPROJECT/
-├── .env                          # Single env file for ALL services
-├── .gitignore
-├── LICENSE
-├── README.md                     # This file
-├── docker-compose.yml            # Single unified compose for the entire stack
-├── evaluation_report.md          # Project evaluation report
-│
-├── dlxr-api/                     # FastAPI backend
-├── flask_chat_app/               # Flask chat/dashboard
-├── ll-docker/                    # Learning Locker (app + nginx)
-│
-├── config/                       # Service configuration files
-│   └── mediamtx/
-│       └── mediamtx.yml
-│
-└── monitoring/                   # Prometheus + Grafana
-    ├── prometheus/
-    │   └── prometheus.yml
-    └── grafana/
-        ├── dashboards/*.json
-        └── provisioning/
+ Meta Quest 3S (game)                         Professor's browser
+   | REST + WebSocket   | WebRTC WHIP            | dashboard + WebRTC WHEP     | Moodle
+   v                    v                        v                            v
+ dlxr_api :18000 <-- MediaMTX :18889/udp18189 --> flask_chat :15000      moodle :18080
+   |   |   \___ auth hook / stats __/                 |  (Socket.IO chat)     (LTI 1.3 platform,
+   |   |                                              |                        identity provider)
+   |   +--> PostgreSQL (sessions, measurements)       |
+   +------> Learning Locker (xAPI LRS) :10443         +--> dlxr_api (token checks, chat history)
+ Prometheus <- API, dashboard, MediaMTX, host    Grafana :13000 (KPIs from PostgreSQL + live metrics)
 ```
 
-## 3. Deployment Model
+| Service | Purpose |
+|---|---|
+| `dlxr_api` (FastAPI) | game login (verified by Moodle), sessions, telemetry WebSocket with server-side RTT probes, xAPI store-and-forward, LTI 1.3 launch, per-mission grade passback, experiment runs, KPI reports, SUS questionnaire, MediaMTX authorization |
+| `flask_chat` | professor dashboard: session list, live headset video (WebRTC), chat (Socket.IO) |
+| `mediamtx` | video server: the headset publishes with WHIP, the dashboard plays with WHEP |
+| `dlxr_db`, `dlxr_redis` | PostgreSQL (all measurements) and Redis (LTI state, Learning Locker queues) |
+| `moodle`, `moodle_mariadb` | Moodle 4.5 LTS. Configures itself on every start: course, professor, students, LTI tool, activity |
+| `ll_*` | Learning Locker v2.8.2 (xAPI LRS); `ll_setup` creates its admin, store and the API's xAPI client |
+| `prometheus`, `grafana`, `node_exporter` | monitoring; Grafana dashboards "Key Performance Indicators", "Video server (MediaMTX)", "Host" |
 
-Runtime host/IP is controlled from `.env`:
+### Ports (all from `.env`; defaults avoid 8000, 8080, 8081, 8989, 6550, 27017, 27018)
 
-```env
-DOMAIN_IP=<your-machine-ip>
-```
+| Port | Used by | What |
+|---|---|---|
+| `MOODLE_HTTP_PORT` 18080/tcp | browsers | Moodle |
+| `API_PORT` 18000/tcp | headset, browsers (LTI) | DLXR API (REST + WebSocket `/ws/telemetry`) |
+| `CHAT_PORT` 15000/tcp | browsers, headset | supervisor dashboard + Socket.IO chat |
+| `MEDIAMTX_WEBRTC_PORT` 18889/tcp | headset, browsers | WebRTC signalling (WHIP/WHEP) |
+| `MEDIAMTX_WEBRTC_UDP_PORT` 18189/udp | headset, browsers | WebRTC media (must be reachable over **UDP**) |
+| `LL_HTTPS_PORT` 10443/tcp | browsers | Learning Locker (self-signed certificate) |
+| `GRAFANA_PORT` 13000/tcp | browsers | Grafana |
+| `DB_PORT` 15432, `PROMETHEUS_PORT` 19090 | admins | bound to `ADMIN_BIND_IP` (127.0.0.1 = this machine only) |
 
-In the unified `docker-compose.yml`, key URLs are derived from `DOMAIN_IP`, including:
-- Moodle URLs,
-- chat URLs,
-- MediaMTX playback URL,
-- Learning Locker domain (`DOMAIN_NAME`) and xAPI endpoint wiring (`LRS_ENDPOINT`).
+## 2. Install on a machine
 
-### Start stack
+Requirements: Linux, Docker Engine 24+ with the Compose plugin, ~15 GB disk, 8 GB RAM recommended.
 
 ```bash
-docker compose up -d --build
+git clone <this repository> DroneLabXR-backend && cd DroneLabXR-backend
+./scripts/init-env.sh <IP_OF_THIS_MACHINE>   # writes .env with fresh secrets, LTI keys, TLS certificate
+./scripts/preflight.sh                        # checks Docker, .env, free ports, keys, line endings, memory
+docker compose up -d --build                  # first build ~15 min (Learning Locker), first Moodle start ~5 min
+docker compose ps                             # wait until moodle and dlxr_api are "healthy"
+./scripts/smoke-test.sh                       # end-to-end test: must end with "N/N checks passed"
 ```
 
-### Stop stack
+`<IP_OF_THIS_MACHINE>` (`DOMAIN_IP`) is the address the headset and the browsers use to reach this machine.
+Open the ports of the table above in the firewall (TCP and the UDP port). Details: [docs/MANUAL_STEPS.md](docs/MANUAL_STEPS.md).
+
+## 3. Accounts created automatically
+
+Moodle configures itself on every start from `.env` (`moodle/configure.php`):
+
+| Account | Where | Login |
+|---|---|---|
+| Moodle administrator | Moodle | `MOODLE_ADMIN_USER` / `MOODLE_ADMIN_PASSWORD` |
+| Professor (editing teacher of the course) | Moodle, Learning Locker | `SEED_PROFESSOR_USERNAME` (or e-mail) / `SEED_PROFESSOR_PASSWORD` |
+| 4 students, enrolled in the course | Moodle and the game | `SEED_STUDENT_n_USERNAME` (or e-mail) / `SEED_STUDENT_n_PASSWORD` |
+| Learning Locker administrator | Learning Locker | `LL_ADMIN_EMAIL` / `LL_ADMIN_PASSWORD` |
+| Grafana administrator | Grafana | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
+
+Course `SEED_COURSE_SHORTNAME` ("DroneLabXR - Drone Pilot Training") contains the LTI activity
+`SEED_LTI_ACTIVITY_NAME`. The seeded accounts are kept in sync with `.env` on every Moodle start (a password changed
+in Moodle is reset to the `.env` value). Real pilot learners are normal Moodle users created by the administrator.
+
+## 4. How it is used
+
+**Professor**: log into Moodle, open the course, click the DroneLabXR activity. It opens the supervisor dashboard
+(no second login): sessions of the learners, live headset video of the selected session, chat with the learner.
+Sessions show `Live` (data received in the last minute), `Idle` (open, nothing received), or their outcome. The
+dashboard stops the video while the tab is hidden and restarts it when shown again. Logging out of Moodle also
+locks the dashboard.
+
+**Student**: open the DroneLabXR activity in Moodle once (this registers the course for grade passback and shows the
+link to the usability questionnaire), then log into the game on the headset with the Moodle username (or e-mail)
+and password. Each mission's grade appears in its own gradebook column "DroneLabXR - Mission N".
+
+**Game**: see [docs/GAME_DEVELOPER_GUIDE.md](docs/GAME_DEVELOPER_GUIDE.md).
+
+## 5. Metrics and experiments
+
+KPIs are computed from stored raw measurements by one SQL function (`kpi_summary`), used by both the API report
+and the Grafana KPI dashboard. Each value comes with its sample count; with nothing measured the value is empty.
+Test data (`synthetic`) is excluded unless asked for. Details and definitions: [docs/METRICS.md](docs/METRICS.md).
 
 ```bash
-docker compose down
+./scripts/experiment.sh start pilot-1-urllc --kind pilot --profile 5g-urllc --notes "6 learners, room B"
+./scripts/experiment.sh status
+./scripts/experiment.sh stop
+./scripts/experiment.sh report --run pilot-1-urllc
+./scripts/experiment.sh export network_probes --run pilot-1-urllc > rtt.csv   # learners pseudonymized
 ```
 
-### Health checks
+Grafana (`http://DOMAIN_IP:GRAFANA_PORT`, folder DroneLabXR): **Key Performance Indicators** (choose run, time range,
+test data on/off), **Video server (MediaMTX)** (bitrate, RTP jitter and loss of each headset stream, frames dropped for
+slow viewers), **Host** (CPU, memory, load, disk).
+
+## 6. Operation
 
 ```bash
-curl -s http://<DOMAIN_IP>:8000/health
-curl -s -o /dev/null -w '%{http_code}\n' http://<DOMAIN_IP>:5000/
-curl -s -o /dev/null -w '%{http_code}\n' http://<DOMAIN_IP>:8080/
-curl -k -s -o /dev/null -w '%{http_code}\n' https://<DOMAIN_IP>/
+docker compose ps                         # status (healthy/unhealthy)
+docker compose logs -f dlxr_api           # logs of one service (rotated: DOCKER_LOG_MAX_SIZE x DOCKER_LOG_MAX_FILE)
+docker compose up -d                      # (re)start after changing .env
+docker compose up -d --build              # after updating the code
+docker compose down                       # stop everything (data stays in Docker volumes)
+docker stats                              # live CPU/memory per container
 ```
 
-## 4. Professor Workflow (Implemented)
+Only use `docker compose` commands from this folder on a shared machine: they act on this project only. Never run
+`docker system prune` or `docker volume prune` there; they would delete other projects' data too.
 
-The chat dashboard now starts with a **session list**, not a pre-bound room.
+Every container has CPU and memory limits (`*_CPUS`, `*_MEM_LIMIT`) so the stack cannot slow down the other services
+of the machine, and log files are rotated.
 
-### Behavior
+### Backup and restore
 
-1. Professor signs in through Moodle LTI launch.
-2. Dashboard loads and calls `GET /api/sessions` on the Flask app.
-3. Flask app proxies to DLXR API `GET /api/sessions` and returns normalized session entries.
-4. Professor sees available sessions (live first, then closed/recent).
-5. When professor selects a session:
-   - chat room switches to `session_<session_id>`
-   - video stream loads from `http://<DOMAIN_IP>:8888/session_<session_id>/index.m3u8`
-6. New sessions appear automatically via periodic refresh.
-
-This supports the requested flow where game sessions appear only after player runtime creates them.
-
-## 5. Unity Integration Contract
-
-This is the authoritative sequence for game-to-platform integration.
-
-### Step 1: Authenticate player (shared identity)
-
-Use DLXR API login endpoint:
-
-`POST /auth/login`
-
-Example payload (email):
-
-```json
-{
-  "email": "student@example.com",
-  "password": "student-password"
-}
-```
-
-Alternative payload (username/display name):
-
-```json
-{
-  "username": "Student Name",
-  "password": "student-password"
-}
-```
-
-Response includes:
-- `access_token` (bearer token)
-- `user` object (`id`, `email`, `display_name`, `created_at`)
-
-### Step 2: Create gameplay session
-
-`POST /api/sessions`
-
-```json
-{
-  "learner_id": "student@example.com",
-  "mission_id": 1,
-  "user_id": "<uuid-from-login-user-id>"
-}
-```
-
-Use returned `id` as the canonical session ID.
-
-### Step 3: Stream gameplay video to MediaMTX
-
-Publish WebRTC (WHIP) stream to:
-
-`http://<DOMAIN_IP>:8889/session_<session_id>`
-
-Or publish RTMP to:
-
-`rtmp://<DOMAIN_IP>:1935/session_<session_id>`
-
-Professor dashboard playback URL is:
-
-`http://<DOMAIN_IP>:8888/session_<session_id>/index.m3u8`
-
-MediaMTX configuration is at `config/mediamtx/mediamtx.yml`.
-Current mode allows dynamic publisher-created paths (`paths.all.source: publisher`).
-
-Available protocols:
-- RTSP (`:8554`)
-- RTMP publish (`:1935`)
-- HLS/LL-HLS playback (`:8888`)
-- WebRTC signaling/ingest (`:8889`) and media transport (`:8189/udp`)
-
-### Step 4: Join session chat room
-
-Connect Socket.IO client to:
-
-`http://<DOMAIN_IP>:5000`
-
-Join room using:
-
-```json
-{
-  "room": "session_<session_id>",
-  "username": "<player-display-name>",
-  "token": "<bearer-token>"
-}
-```
-
-Events:
-- emit `join` (initial)
-- emit `send_message` to send chat
-- receive `message` for incoming professor messages
-
-### Step 5: Send telemetry
-
-Open WebSocket:
-
-`ws://<DOMAIN_IP>:8000/ws/telemetry?session_id=<session_id>`
-
-Send frames with matching `session_id`.
-
-### Step 6: Send xAPI statements
-
-`POST /xapi/statements`
-
-```json
-{
-  "session_id": "<session_id>",
-  "statement": {
-    "actor": {"mbox": "mailto:student@example.com", "name": "Student"},
-    "verb": {"id": "http://adlnet.gov/expapi/verbs/experienced"},
-    "object": {"id": "http://dlxr/missions/1"}
-  }
-}
-```
-
-DLXR API stores locally and forwards to Learning Locker when LRS config is set.
-
-### Step 7: End session and submit score
-
-`PATCH /api/sessions/<session_id>`
-
-```json
-{
-  "completed": true,
-  "score": 87.5
-}
-```
-
-Behavior:
-- session is closed and score persisted,
-- for sessions with LTI launch context, API automatically attempts Moodle grade passback.
-
-Manual fallback for grade push:
-
-`POST /lti/grade/<session_id>`
-
-Use this if automatic push could not run due missing LTI launch context/scopes.
-
-## 6. Moodle LTI Configuration
-
-Moodle is accessed at `http://<DOMAIN_IP>:8080` (default login: `admin` / `password123`).
-
-Configure Moodle external tool with:
-
-- Tool URL: `http://<DOMAIN_IP>:8000/lti/launch`
-- Initiate login URL: `http://<DOMAIN_IP>:8000/lti/login`
-- Redirection URI: `http://<DOMAIN_IP>:8000/lti/launch`
-- Public keyset URL: `http://dlxr_api:8000/lti/jwks`
-
-The `moodle_config_fixer` service automatically patches `localhost` references to `DOMAIN_IP` on startup.
-
-## 7. Endpoint Summary
-
-### DLXR API (`:8000`)
-
-- `POST /auth/login`
-- `GET /auth/me`
-- `POST /api/sessions`
-- `GET /api/sessions`
-- `GET /api/sessions/{session_id}`
-- `PATCH /api/sessions/{session_id}`
-- `POST /xapi/statements`
-- `GET /xapi/statements`
-- `GET /xapi/failed`
-- `POST /xapi/retry-failed`
-- `POST|GET /lti/login`
-- `POST /lti/launch`
-- `POST /lti/grade/{session_id}`
-- `GET /lti/jwks`
-- `GET /metrics`
-
-### Flask chat app (`:5000`)
-
-- `GET /` (Moodle-first landing)
-- `GET /sso-login` (LTI SSO bridge)
-- `GET /dashboard` (session list + chat + stream)
-- `GET /api/sessions` (dashboard session proxy)
-- `GET /api/check-session` (Moodle session synchronization poller)
-- Socket.IO events: `join`, `switch_room`, `send_message`, `message`
-
-## 8. Observability & Monitoring
-
-The project includes a full Prometheus + Grafana observability stack.
-
-### How to Access Grafana
-
-| Item | Value |
-|------|-------|
-| **URL** | `http://<DOMAIN_IP>:3000` |
-| **Login** | `admin` / `admin` (change on first login) |
-
-Replace `<DOMAIN_IP>` with the value from your `.env` file (e.g. `100.70.196.73`).
-
-### Architecture Overview
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        DLXR Stack                               │
-│                                                                 │
-│  Applications (expose /metrics endpoints):                      │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐                │
-│  │  dlxr_api  │  │ flask_chat │  │  mediamtx  │                │
-│  │  :8000     │  │  :5000     │  │  :9998     │                │
-│  │ /metrics   │  │ /metrics   │  │ /metrics   │                │
-│  └─────┬──────┘  └─────┬──────┘  └─────┬──────┘                │
-│        │               │               │                        │
-│  ┌─────┴───────────────┴───────────────┴────────────────────┐   │
-│  │              Prometheus (:9090)                           │   │
-│  │   Scrapes all /metrics endpoints every 15 seconds         │   │
-│  └─────┬────────────────────────────────────────────────────┘   │
-│        │                                                        │
-│  ┌─────┴────────────────────────────────────────────────────┐   │
-│  │              Grafana (:3000)                              │   │
-│  │   Queries Prometheus and renders dashboards               │   │
-│  └──────────────────────────────────────────────────────────┘   │
-│                                                                 │
-│  Exporters (translate database/host internals → Prometheus):    │
-│  ┌────────────────┐ ┌──────────────────┐ ┌──────────────────┐   │
-│  │ postgres_exp   │ │ mongodb_exp      │ │ mysqld_exp       │   │
-│  │ → dlxr_db      │ │ → ll_mongo       │ │ → moodle_mariadb │   │
-│  └────────────────┘ └──────────────────┘ └──────────────────┘   │
-│  ┌────────────────┐ ┌──────────────────┐ ┌──────────────────┐   │
-│  │ redis_exp      │ │ cadvisor         │ │ node_exporter    │   │
-│  │ → dlxr_redis   │ │ → Docker engine  │ │ → Host OS        │   │
-│  └────────────────┘ └──────────────────┘ └──────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Prometheus Scrape Targets (9 total)
-
-| # | Job Name | Target | What It Scrapes |
-|---|----------|--------|-----------------|
-| 1 | `prometheus` | `localhost:9090` | Prometheus self-monitoring |
-| 2 | `dlxr_api` | `dlxr_api:8000` | DLXR API — xAPI statements, LTI logins, telemetry sessions |
-| 3 | `flask_chat` | `flask_chat:5000` | Chat app — HTTP requests, chat messages, room joins |
-| 4 | `mediamtx` | `mediamtx:9998` | Video streaming — active publishers/readers, stream paths |
-| 5 | `cadvisor` | `cadvisor:8080` | Docker — CPU, RAM, Network per container |
-| 6 | `node_exporter` | `node_exporter:9100` | Host machine — CPU, RAM, Disk, Network, Uptime |
-| 7 | `postgres_exporter` | `postgres_exporter:9187` | PostgreSQL (`dlxr_db`) — connections, DB size, row operations |
-| 8 | `redis_exporter` | `redis_exporter:9121` | Redis (`dlxr_redis`) — connected clients, memory, hit rate |
-| 9 | `mysqld_exporter` | `mysqld_exporter:9104` | MariaDB (`moodle_mariadb`) — queries/sec, connections, slow queries |
-
-### Grafana Dashboard Reference (6 Dashboards, auto-provisioned)
-
-All dashboards auto-refresh every **10 seconds**.
-
-#### 1. DLXR: Key Performance Indicators (KPIs)
-**Tags:** `dlxr`, `kpis`, `verification`
-> The central KPI verification dashboard. Shows live metrics with target fallbacks.
-
-| Panel | What It Shows | Data Source |
-|-------|---------------|-------------|
-| KPI1: Network RTT | Network round trip latency UE↔edge (target ≤20ms) | `dlxr_api` |
-| KPI2: Jitter | Variation in packet delay (target ≤5ms) | `dlxr_api` |
-| KPI3: Median MTP | Motion-to-photon rendering latency (target ≤25ms) | `dlxr_api` |
-| KPI4: Success Rate | Percentage of learners completing Mission 2 (target ≥80%) | `dlxr_api` |
-| KPI5: TTC M1 | Time-to-competence for Mission 1 (target ≤25 mins) | `dlxr_api` |
-| KPI6: SUS Score | Subjective usability scale score (target ≥80) | `dlxr_api` |
-
-#### 2. DLXR: Main Server Health
-**Tags:** `dlxr`, `server`, `infrastructure`
-> Hardware-level health of the host machine.
-
-| Panel | What It Shows | Data Source |
-|-------|---------------|-------------|
-| CPU Load (gauge) | Current total CPU load | `node_exporter` → `/proc/stat` |
-| RAM Usage (gauge) | Current total RAM usage | `node_exporter` → `/proc/meminfo` |
-| Disk Usage (gauge) | Root filesystem used % | `node_exporter` → `/proc/diskstats` |
-| Uptime | Time since last reboot | `node_exporter` → boot time |
-| CPU Over Time | Historical CPU graph | `node_exporter` |
-| RAM Over Time | Historical RAM (total vs used) | `node_exporter` |
-| Network Traffic | Host-level throughput (in/out) | `node_exporter` → `/proc/net/dev` |
-
-#### 4. DLXR: Telemetry Database (PostgreSQL)
-**Tags:** `dlxr`, `database`, `telemetry`
-> Health of `dlxr_db` — stores telemetry sessions, users, LTI data, xAPI retry queue.
-
-| Panel | What It Shows | Data Source |
-|-------|---------------|-------------|
-| Active Connections | Current open database connections | `postgres_exporter` → `pg_stat_activity` |
-| Database Size | Size of the `dlxr` database on disk | `postgres_exporter` → `pg_database_size` |
-| Transactions / sec | Committed + rolled back TPS | `postgres_exporter` → `pg_stat_database` |
-| Rows Read vs Written | Rate of fetched/inserted/updated/deleted rows | `postgres_exporter` → `pg_stat_database` |
-
-#### 5. DLXR: Learning Locker Database (MongoDB)
-**Tags:** `dlxr`, `database`, `learning-locker`, `xapi`
-> Note: The legacy MongoDB exporter has been retired. The MongoDB 3.4 engine used by Learning Locker is incompatible with modern `mongodb_exporter` drivers (requiring MongoDB >= 3.6). Critical xAPI metrics are instead monitored directly via the `dlxr_xapi_statements_total` telemetry counters on the main KPI dashboard.
-
-#### 6. DLXR: Moodle Database (MariaDB)
-**Tags:** `dlxr`, `database`, `moodle`
-> Health of `moodle_mariadb` — the database powering the Moodle LMS.
-
-| Panel | What It Shows | Data Source |
-|-------|---------------|-------------|
-| Active Connections | Current threads connected to MariaDB | `mysqld_exporter` → `SHOW GLOBAL STATUS` |
-| Queries / sec | Rate of all SQL queries | `mysqld_exporter` → `SHOW GLOBAL STATUS` |
-| Slow Queries | Rate of queries exceeding the slow threshold | `mysqld_exporter` → `SHOW GLOBAL STATUS` |
-| Query Rate Over Time | Historical graph of all queries vs slow queries | `mysqld_exporter` → `SHOW GLOBAL STATUS` |
-
-#### 7. DLXR: Caching Layer (Redis)
-**Tags:** `dlxr`, `cache`, `chat`
-> Health of `dlxr_redis` — used for LTI state, session caching, and chat pub/sub.
-
-| Panel | What It Shows | Data Source |
-|-------|---------------|-------------|
-| Connected Clients | Number of active Redis client connections | `redis_exporter` → `INFO clients` |
-| Used Memory | Current Redis memory consumption | `redis_exporter` → `INFO memory` |
-| Keys | Total number of keys across all databases | `redis_exporter` → `INFO keyspace` |
-| Hit Rate | Cache hit % (higher = better performance) | `redis_exporter` → `INFO stats` |
-| Commands Processed / sec | Rate of Redis commands being executed | `redis_exporter` → `INFO stats` |
-
-### Configuration Files
-
-- `monitoring/prometheus/prometheus.yml` — scrape targets and intervals
-- `monitoring/grafana/provisioning/datasources/datasource.yml` — auto-connects Grafana to Prometheus
-- `monitoring/grafana/provisioning/dashboards/dashboard.yml` — auto-loads dashboard JSON files
-- `monitoring/grafana/dashboards/*.json` — dashboard definitions
-- `config/mediamtx/mediamtx.yml` — enables MediaMTX Prometheus metrics on `:9998`
-- `flask_chat_app/app.py` — custom Prometheus counters for chat messages and HTTP requests
-
-## 9. Historical Report Alignment
-
-Historical markdown reports in the repository had conflicting and outdated assumptions. The codebase now aligns on:
-
-- session-centric chat/video keys: `session_<session_id>`
-- professor dashboard starts from dynamic session list
-- Learning Locker routing configured by deploy IP instead of localhost-only defaults
-- session completion supports automatic grade passback attempt for LTI-linked sessions
-
-## 10. Component READMEs
-
-Each top-level component has one README focused on that component:
-
-- `dlxr-api/README.md`
-- `flask_chat_app/README.md`
-- `ll-docker/README.md`
-
-Use this root document as the cross-component reference and entrypoint.
-
-
-## 11. Verification and Integration Testing
-
-An automated end-to-end integration test suite is located at `/home/localadmin/.gemini/antigravity-ide/brain/9c49276c-8b70-4972-87ed-3c4e66b1acd4/scratch/validate_flows.py` (which runs directly inside the `dlxr_api` container using dependencies).
-
-The test suite validates:
-1. **User Bootstrapping**: Dynamically registers/retrieves student (`student@example.com`) and professor (`professor@example.com`) user identities.
-2. **Session Creation**: Simulates gameplay starting by invoking the FastAPI session endpoint.
-3. **xAPI Ingestion & LRS Forwarding**: Submits checkpoint statements, confirms local PostgreSQL logging, and validates immediate background forwarding to the Learning Locker LRS.
-4. **Dashboard Proxying**: Validates Flask dashboard proxy authentication using cookies and token checking.
-5. **Session Grading**: End-of-game session patching with score registering and completion states.
-6. **Dashboard Deletion & Data Retention**: Validates that deleting a session from the supervisor dashboard completely purges it locally (from `dlxr_db`) but **fully retains the xAPI statements inside the Learning Locker LRS** (MongoDB).
-
-To run this verification suite, execute the following command:
 ```bash
-docker compose exec -T dlxr_api python - < /home/localadmin/.gemini/antigravity-ide/brain/9c49276c-8b70-4972-87ed-3c4e66b1acd4/scratch/validate_flows.py
+./scripts/backup.sh        # backups/<UTC time>/: PostgreSQL, Learning Locker, Moodle database + files
 ```
 
-## 12. LTI 1.3 SSO & Account Handling Guide
+Restore into a running stack (same `.env`):
 
-- **LTI 1.3 as SSO**: Moodle acts as the central Identity Provider. When a student or professor logs into Moodle and launches the DLXR Serious Game activity link:
-  - `dlxr-api` automatically registers the user inside `dlxr_db` (using their email and display name).
-  - Professors are redirected automatically to the Flask supervisor dashboard (`flask_chat`) with valid SSO cookies.
-  - Students are authenticated to create and log telemetry checkpoints for their game clients.
-- **Professor Access**: To query statements directly in the Learning Locker UI, professors should sign up inside the Learning Locker homepage (`https://<DOMAIN_IP>/` or `http://<DOMAIN_IP>/`) using their Moodle email. Because all statements are forwarded with the student's email, the professor will be able to search and review all students' statements.
+```bash
+B=backups/<time>
+docker compose exec -T dlxr_db pg_restore --clean --if-exists -U "$DB_USER" -d "$DB_NAME" < $B/dlxr-postgres.dump
+docker compose exec -T ll_mongo mongorestore --drop --port "$LL_MONGO_INTERNAL_PORT" --archive --gzip < $B/learninglocker-mongo.archive.gz
+gunzip -c $B/moodle-mariadb.sql.gz | docker compose exec -T -e MYSQL_PWD="$MOODLE_DB_ROOT_PASSWORD" moodle_mariadb mysql -uroot "$MOODLE_DB_NAME"
+docker compose exec -T moodle tar -C /bitnami -xzf - < $B/moodle-files.tar.gz && docker compose restart moodle
+```
+(load the variables first with `set -a; . ./.env; set +a`).
 
+## 7. Troubleshooting
 
-## 13. Key Performance Indicators (KPI) Dashboard
+| Symptom | Cause / fix |
+|---|---|
+| `docker compose` says "required variable X is missing a value" | `.env` is incomplete: compare with `.env.example` |
+| "bind source path does not exist" | keys/certificate missing: `./scripts/generate-keys.sh` |
+| preflight: port already used | change that port in `.env` (another program uses it) |
+| Moodle stays "starting" | first installation takes several minutes: `docker compose logs -f moodle` |
+| Moodle log: "deployment id N ... LTI_DEPLOYMENT_ID" | set `LTI_DEPLOYMENT_ID=N` in `.env`, `docker compose up -d` |
+| Moodle redirects to another address | Moodle only answers on `http://DOMAIN_IP:MOODLE_HTTP_PORT` (fixed `wwwroot`) |
+| Video never starts, signalling works | UDP `MEDIAMTX_WEBRTC_UDP_PORT` blocked, or the headset cannot reach `MEDIAMTX_WEBRTC_ICE_HOSTS` |
+| Grade not in Moodle | dashboard/API session `grade_status`: `no_lti_context` = the learner never opened the activity in Moodle |
+| Dashboard says "Session expired" | the Moodle session ended (logout): open the activity in Moodle again |
+| KPI shows "no data" | nothing of that kind was measured in the selected scope; see the DATA rows of the report |
 
-A dedicated Grafana dashboard `DLXR: Key Performance Indicators` is auto-provisioned to track and justify the metrics defined in the project proposal and deliverable reports:
+## 8. Repository
 
-1. **KPI1 - Network RTT**: Target RTT reduction from ~50ms baseline to `≤20ms`.
-2. **KPI2 - Network Jitter**: Target Jitter `≤5ms`.
-3. **KPI3 - XR Motion-to-Photon (MTP)**: Target `median ≤25ms`, `95p ≤35ms`.
-4. **KPI4 - Mission Success Rate**: Target `≥80%` success rate.
-5. **KPI5 - Time-to-Competence (TTC)**: Target `≤25 minutes` for Mission 1 completion.
-6. **KPI6 - SUS Usability Score**: Target `≥80` System Usability Scale score.
+```
+.env.example            every setting, documented (copy: ./scripts/init-env.sh)
+docker-compose.yml      the whole stack
+dlxr-api/               FastAPI service (app/), database migrations (alembic/)
+flask_chat_app/         supervisor dashboard (app.py, templates/, static/)
+mediamtx/mediamtx.yml   video server configuration (ports/hosts come from .env)
+moodle/                 Moodle self-configuration (entrypoint.sh, configure.php)
+ll-docker/              Learning Locker image, setup script, HTTPS proxy template
+monitoring/             Prometheus configuration template, Grafana provisioning and dashboards
+scripts/                init-env, generate-keys, preflight, smoke-test, experiment, backup, build-dashboard-css
+tests/                  end-to-end smoke test (simulated headset and professor)
+docs/                   manual steps, game developer guide, metrics
+```
 
-### Metrics Retrieval
-- **Live Ingest**: Real-time values are extracted dynamically from Unity telemetry WebSocket payloads when active.
-- **Raw Telemetry**: Dashboard panels query the raw active telemetry metrics directly, showing `No Data` when no trials are running to ensure the evaluator sees 100% genuine real-time connections.
-
-### Container Monitoring (cAdvisor)
-- **Status**: Fully functional and healthy.
-- **Fix**: Configured with `privileged: true` and explicit docker rootfs overlay mounts to resolve overlayfs layerdb mount mapping and cgroup namespace identification issues.
-
-
-## 14. Developer Integration Guide
-
-A comprehensive, step-by-step developer integration document has been created at [developer_integration_guide.md](file:///home/localadmin/dlxrapi/DLXRPROJECT/developer_integration_guide.md).
-
-It covers:
-1. **Session Inception**: `POST /api/sessions` to start a gameplay session and obtain the UUID.
-2. **WebSocket Telemetry**: `ws://<DOMAIN_IP>:8000/ws/telemetry` to stream coordinates and real-time slice metrics (`rtt`, `jitter`, `mtp`).
-3. **xAPI Learning Logs**: `POST /xapi/statements` to write learning events directly to the Learning Locker LRS.
-4. **MediaMTX Video Ingest**: Streaming the HMD viewport to MediaMTX using WHIP or RTMP.
-5. **Session Scoring & Passback**: `PATCH /api/sessions/{session_id}` to complete the session, record time-to-competence, and trigger grade passback to Moodle.
-
-
-
+Image versions are pinned in `docker-compose.yml`; Python dependencies are locked in each `requirements.txt`.

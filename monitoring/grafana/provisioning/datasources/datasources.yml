@@ -1,0 +1,28 @@
+# Values come from .env through docker-compose.yml (Grafana expands $VARIABLES here).
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: dlxr-prometheus
+    type: prometheus
+    access: proxy
+    url: $DLXR_PROMETHEUS_URL
+    isDefault: true
+    editable: false
+
+  # Measured KPI data (read-only account created by the DLXR API at start-up)
+  - name: DLXR PostgreSQL
+    uid: dlxr-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: $DLXR_DB_ADDRESS
+    user: $DLXR_DB_READONLY_USER
+    jsonData:
+      database: $DLXR_DB_NAME
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+    secureJsonData:
+      password: $DLXR_DB_READONLY_PASSWORD
+    editable: false

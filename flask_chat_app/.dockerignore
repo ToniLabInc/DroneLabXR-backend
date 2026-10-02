@@ -1,9 +1,6 @@
 __pycache__/
 *.pyc
-*.pyo
-.git
-.gitignore
-*.md
+static/css/app.src.css
+tailwind.config.js
+README.md
 .env
-.venv
-venv/

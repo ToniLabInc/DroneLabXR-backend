@@ -1,6 +1,12 @@
+# Learning Locker v2 application (API, UI, worker), built from the upstream
+# sources. Learning Locker v2 requires Node.js 8, which only exists for the
+# archived Debian 9 (stretch). Configuration comes from environment variables
+# set by docker-compose.yml (Learning Locker reads process.env directly).
 FROM debian:9
 
-# Redirect Debian 9 (Stretch) sources to the archive since it's End of Life
+ARG LL_TAG=v2.8.2
+
+# Debian 9 is end-of-life: use the archive mirrors.
 RUN sed -i s/deb.debian.org/archive.debian.org/g /etc/apt/sources.list \
     && sed -i 's|security.debian.org|archive.debian.org/|g' /etc/apt/sources.list \
     && sed -i '/stretch-updates/d' /etc/apt/sources.list
@@ -16,36 +22,26 @@ RUN apt-get update \
         xvfb \
         apt-transport-https \
         unzip \
-        gettext-base \
-        socat \
     && wget -qO- https://deb.nodesource.com/setup_8.x | bash \
     && apt-get install -y --allow-unauthenticated nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g yarn 
+RUN npm install -g yarn
 
-# install LL app
-ENV LL_TAG=v2.8.2
 RUN git clone https://github.com/LearningLocker/learninglocker.git /opt/learninglocker \
     && cd /opt/learninglocker \
-    && git checkout $LL_TAG \
+    && git checkout "$LL_TAG" \
     && yarn install \
-    && yarn build-all
+    && yarn build-all \
+    && yarn cache clean
 
 WORKDIR /opt/learninglocker
 
-# make a copy of the origin storage directory that will be used in entrypoint-common.sh
-# to fill up a volume mounted here, if it's empty
-RUN cp -r storage storage.template
+# Pristine copy of the storage layout, used to initialise an empty volume.
+# Learning Locker's dotenv loader expects a .env file; the values come from the environment.
+RUN cp -r storage storage.template && touch .env
 
-# service api exposes port 8080
-# service ui exposes port 3000
-# see env.template
-EXPOSE 3000 8080
+COPY entrypoint.sh /usr/local/bin/ll-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/ll-entrypoint.sh && chmod +x /usr/local/bin/ll-entrypoint.sh
 
-COPY env.template .env.template
-COPY entrypoint-common.sh entrypoint-common.sh
-RUN chmod +x entrypoint-common.sh
-
-ENTRYPOINT ["./entrypoint-common.sh"]
-
+ENTRYPOINT ["/usr/local/bin/ll-entrypoint.sh"]

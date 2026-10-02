@@ -1,16 +1,17 @@
-"""Prometheus /metrics endpoint — scraped by Prometheus for Grafana dashboards."""
+"""Prometheus scrape endpoint."""
 
-from fastapi import APIRouter
-from fastapi.responses import PlainTextResponse
-from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+from fastapi import APIRouter, Depends
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.services.metrics import refresh_state_gauges
 
 router = APIRouter(tags=["metrics"])
 
 
-@router.get("/metrics")
-async def prometheus_metrics():
-    """Expose all Prometheus metrics for scraping."""
-    return PlainTextResponse(
-        content=generate_latest(),
-        media_type=CONTENT_TYPE_LATEST,
-    )
+@router.get("/metrics", include_in_schema=False)
+async def prometheus_metrics(db: AsyncSession = Depends(get_db)):
+    await refresh_state_gauges(db)
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

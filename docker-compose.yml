@@ -1,271 +1,592 @@
+# DroneLabXR backend - complete stack.
+# Every value comes from .env; a missing variable stops `docker compose` with
+# an explicit error ("required variable X is missing a value").
+#
+# Public endpoints (DOMAIN_IP = this machine):
+#   Moodle               http://DOMAIN_IP:MOODLE_HTTP_PORT
+#   DLXR API             http://DOMAIN_IP:API_PORT          (game: REST + telemetry WebSocket)
+#   Supervisor dashboard http://DOMAIN_IP:CHAT_PORT         (professor: sessions, video, chat)
+#   MediaMTX WebRTC      http://DOMAIN_IP:MEDIAMTX_WEBRTC_PORT + UDP MEDIAMTX_WEBRTC_UDP_PORT
+#   Learning Locker      https://DOMAIN_IP:LL_HTTPS_PORT
+#   Grafana              http://DOMAIN_IP:GRAFANA_PORT
+# Admin-only (ADMIN_BIND_IP): PostgreSQL DB_PORT, Prometheus PROMETHEUS_PORT
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${DOCKER_LOG_MAX_SIZE:?}
+    max-file: ${DOCKER_LOG_MAX_FILE:?}
+
+x-ll-app-env: &ll-app-env
+  NODE_ENV: production
+  SITE_URL: https://${DOMAIN_IP:?}:${LL_HTTPS_PORT:?}
+  APP_SECRET: ${LL_APP_SECRET:?}
+  MONGODB_PATH: mongodb://ll_mongo:${LL_MONGO_INTERNAL_PORT:?}/${LL_MONGO_DB:?}
+  REDIS_HOST: dlxr_redis
+  REDIS_PORT: ${REDIS_INTERNAL_PORT:?}
+  REDIS_DB: ${LL_REDIS_DB:?}
+  REDIS_PREFIX: ${LL_REDIS_PREFIX:?}
+  QUEUE_PROVIDER: REDIS
+  QUEUE_NAMESPACE: ${LL_QUEUE_NAMESPACE:?}
+  UI_PORT: ${LL_UI_INTERNAL_PORT:?}
+  API_PORT: ${LL_API_INTERNAL_PORT:?}
+  API_HOST: ll_api
+  LOG_MIN_LEVEL: ${LL_LOG_LEVEL:?}
+  LOG_DIR: logs
+  COLOR_LOGS: "false"
+  GOOGLE_ENABLED: "false"
+  FS_REPO: local
+  FS_SUBFOLDER: storage
+  SMTP_HOST: ${SMTP_HOST?}
+  SMTP_PORT: ${SMTP_PORT?}
+  SMTP_SECURED: ${SMTP_SECURED:?}
+  SMTP_IGNORE_TLS: ${SMTP_IGNORE_TLS:?}
+  SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:?}
+  SMTP_USER: ${SMTP_USER?}
+  SMTP_PASS: ${SMTP_PASS?}
+  NODE_OPTIONS: --max-old-space-size=${LL_NODE_MAX_OLD_SPACE_MB:?}
+
 services:
+  # ---------------------------------------------------------------------------
+  # DLXR core: PostgreSQL, Redis, API, supervisor dashboard, video server
+  # ---------------------------------------------------------------------------
   dlxr_db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER:?}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+      POSTGRES_DB: ${DB_NAME:?}
+      PGPORT: ${DB_INTERNAL_PORT:?}
     volumes:
       - dlxr_pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "${ADMIN_BIND_IP:?}:${DB_PORT:?}:${DB_INTERNAL_PORT:?}"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      test: ["CMD-SHELL", "pg_isready -q -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -p \"$$PGPORT\""]
       interval: 5s
-      timeout: 3s
-      retries: 20
+      timeout: 5s
+      retries: 30
+    stop_grace_period: 30s
+    cpus: ${DB_CPUS:?}
+    mem_limit: ${DB_MEM_LIMIT:?}
+    logging: *logging
 
   dlxr_redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--port", "${REDIS_INTERNAL_PORT:?}", "--appendonly", "yes", "--save", ""]
+    volumes:
+      - dlxr_redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-p", "${REDIS_INTERNAL_PORT:?}", "ping"]
       interval: 5s
-      timeout: 3s
-      retries: 20
+      timeout: 5s
+      retries: 30
+    cpus: ${REDIS_CPUS:?}
+    mem_limit: ${REDIS_MEM_LIMIT:?}
+    logging: *logging
 
   dlxr_api:
     build: ./dlxr-api
+    image: dlxr/api:local
     restart: unless-stopped
-    env_file:
-      - .env
+    init: true
     depends_on:
       dlxr_db:
         condition: service_healthy
       dlxr_redis:
         condition: service_healthy
     environment:
-      APP_NAME: ${APP_NAME}
-      DATABASE_URL: postgresql+asyncpg://${DB_USER}:${DB_PASSWORD}@dlxr_db:5432/${DB_NAME}
-      DATABASE_URL_SYNC: postgresql+psycopg2://${DB_USER}:${DB_PASSWORD}@dlxr_db:5432/${DB_NAME}
-      REDIS_URL: ${REDIS_URL}
-      LTI_TOOL_PRIVATE_KEY_PATH: ${LTI_TOOL_PRIVATE_KEY_PATH}
-      LTI_TOOL_PUBLIC_KEY_PATH: ${LTI_TOOL_PUBLIC_KEY_PATH}
-      LTI_ISSUER: http://${DOMAIN_IP}:8080
-      LTI_AUTH_LOGIN_URL: http://${DOMAIN_IP}:8080/mod/lti/auth.php
-      LTI_AUTH_TOKEN_URL: http://${DOMAIN_IP}:8080/mod/lti/token.php
-      LTI_KEYSET_URL: http://${DOMAIN_IP}:8080/mod/lti/certs.php
-      FLASK_CHAT_BASE: http://${DOMAIN_IP}:5000
-      LRS_ENDPOINT: https://${DOMAIN_IP}/data/xAPI
+      API_INTERNAL_PORT: ${API_INTERNAL_PORT:?}
+      API_LOG_LEVEL: ${API_LOG_LEVEL:?}
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:?}:${DB_PASSWORD:?}@dlxr_db:${DB_INTERNAL_PORT:?}/${DB_NAME:?}
+      DATABASE_URL_SYNC: postgresql+psycopg2://${DB_USER:?}:${DB_PASSWORD:?}@dlxr_db:${DB_INTERNAL_PORT:?}/${DB_NAME:?}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:?}
+      DB_POOL_MAX_OVERFLOW: ${DB_POOL_MAX_OVERFLOW:?}
+      DB_NAME: ${DB_NAME:?}
+      DB_READONLY_USER: ${DB_READONLY_USER:?}
+      DB_READONLY_PASSWORD: ${DB_READONLY_PASSWORD:?}
+      REDIS_URL: redis://dlxr_redis:${REDIS_INTERNAL_PORT:?}/0
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:?}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:?}
+      API_PUBLIC_URL: http://${DOMAIN_IP:?}:${API_PORT:?}
+      DASHBOARD_PUBLIC_URL: http://${DOMAIN_IP:?}:${CHAT_PORT:?}
+      MOODLE_PUBLIC_URL: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}
+      MOODLE_WS_SERVICE: ${MOODLE_WS_SERVICE:?}
+      MEDIAMTX_PUBLIC_WEBRTC_URL: http://${DOMAIN_IP:?}:${MEDIAMTX_WEBRTC_PORT:?}
+      MEDIAMTX_API_URL: http://mediamtx:${MEDIAMTX_API_INTERNAL_PORT:?}
+      MEDIAMTX_HOOK_SECRET: ${MEDIAMTX_HOOK_SECRET:?}
+      LTI_TOOL_NAME: ${LTI_TOOL_NAME:?}
+      LTI_ISSUER: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}
+      LTI_CLIENT_ID: ${LTI_CLIENT_ID:?}
+      LTI_DEPLOYMENT_ID: ${LTI_DEPLOYMENT_ID:?}
+      LTI_AUTH_LOGIN_URL: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}/mod/lti/auth.php
+      LTI_AUTH_TOKEN_URL: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}/mod/lti/token.php
+      LTI_KEYSET_URL: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}/mod/lti/certs.php
+      LTI_TOOL_PRIVATE_KEY_PATH: /app/lti/private.key
+      LTI_TOOL_PUBLIC_KEY_PATH: /app/lti/public.key
+      LTI_STATE_TTL_SECONDS: ${LTI_STATE_TTL_SECONDS:?}
+      LTI_GRADE_SCORE_MAXIMUM: ${LTI_GRADE_SCORE_MAXIMUM:?}
+      SSO_CODE_TTL_SECONDS: ${SSO_CODE_TTL_SECONDS:?}
+      LRS_ENDPOINT: http://ll_xapi:${LL_XAPI_INTERNAL_PORT:?}/data/xAPI
+      LRS_KEY: ${LRS_KEY:?}
+      LRS_SECRET: ${LRS_SECRET:?}
+      XAPI_RETRY_INTERVAL_SECONDS: ${XAPI_RETRY_INTERVAL_SECONDS:?}
+      XAPI_RETRY_BATCH_SIZE: ${XAPI_RETRY_BATCH_SIZE:?}
+      XAPI_RETRY_BASE_DELAY_SECONDS: ${XAPI_RETRY_BASE_DELAY_SECONDS:?}
+      XAPI_RETRY_MAX_BACKOFF_SECONDS: ${XAPI_RETRY_MAX_BACKOFF_SECONDS:?}
+      XAPI_FORWARD_TIMEOUT_SECONDS: ${XAPI_FORWARD_TIMEOUT_SECONDS:?}
+      TELEMETRY_BATCH_SIZE: ${TELEMETRY_BATCH_SIZE:?}
+      TELEMETRY_FLUSH_INTERVAL_SECONDS: ${TELEMETRY_FLUSH_INTERVAL_SECONDS:?}
+      TELEMETRY_PING_INTERVAL_SECONDS: ${TELEMETRY_PING_INTERVAL_SECONDS:?}
+      TELEMETRY_PING_TIMEOUT_SECONDS: ${TELEMETRY_PING_TIMEOUT_SECONDS:?}
+      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:?}
+      SESSION_MAX_DURATION_HOURS: ${SESSION_MAX_DURATION_HOURS:?}
+      SESSION_EXPIRY_CHECK_INTERVAL_SECONDS: ${SESSION_EXPIRY_CHECK_INTERVAL_SECONDS:?}
+      VIDEO_STATS_POLL_INTERVAL_SECONDS: ${VIDEO_STATS_POLL_INTERVAL_SECONDS:?}
+      KPI_SUCCESS_MISSION_ID: ${KPI_SUCCESS_MISSION_ID:?}
+      KPI_TTC_MISSION_ID: ${KPI_TTC_MISSION_ID:?}
+      KPI1_RTT_TARGET_MS: ${KPI1_RTT_TARGET_MS:?}
+      KPI2_JITTER_TARGET_MS: ${KPI2_JITTER_TARGET_MS:?}
+      KPI3_MTP_MEDIAN_TARGET_MS: ${KPI3_MTP_MEDIAN_TARGET_MS:?}
+      KPI3_MTP_P95_TARGET_MS: ${KPI3_MTP_P95_TARGET_MS:?}
+      KPI4_SUCCESS_RATE_TARGET_PCT: ${KPI4_SUCCESS_RATE_TARGET_PCT:?}
+      KPI5_TTC_TARGET_MINUTES: ${KPI5_TTC_TARGET_MINUTES:?}
+      KPI6_SUS_TARGET: ${KPI6_SUS_TARGET:?}
+      KPI_VIDEO_RTP_CLOCK_RATE: ${KPI_VIDEO_RTP_CLOCK_RATE:?}
     volumes:
-      - ./dlxr-api/lti-keys:/app/lti:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      # Generated by ./scripts/generate-keys.sh (compose refuses to start if missing)
+      - type: bind
+        source: ./dlxr-api/lti-keys
+        target: /app/lti
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
-      - "8000:8000"
-    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+      - "${API_PORT:?}:${API_INTERNAL_PORT:?}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ['API_INTERNAL_PORT'], timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    cpus: ${API_CPUS:?}
+    mem_limit: ${API_MEM_LIMIT:?}
+    logging: *logging
 
   flask_chat:
     build: ./flask_chat_app
+    image: dlxr/dashboard:local
     restart: unless-stopped
+    init: true
     depends_on:
-      - dlxr_api
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      dlxr_api:
+        condition: service_healthy
     environment:
-      FLASK_ENV: ${FLASK_ENV}
-      FLASK_SECRET: ${FLASK_SECRET}
-      DLXR_API_BASE: ${DLXR_API_BASE}
-      ALLOW_DIRECT_CHAT_LOGIN: "false"
-      MOODLE_URL: http://${DOMAIN_IP}:8080/my/
-      MEDIAMTX_HLS_BASE: http://${MEDIAMTX_HOST}:8888
-      MEDIAMTX_API_BASE: http://${MEDIAMTX_HOST}:9997
+      CHAT_INTERNAL_PORT: ${CHAT_INTERNAL_PORT:?}
+      CHAT_THREADS: ${CHAT_THREADS:?}
+      FLASK_SECRET: ${FLASK_SECRET:?}
+      DLXR_API_URL: http://dlxr_api:${API_INTERNAL_PORT:?}
+      MEDIAMTX_API_URL: http://mediamtx:${MEDIAMTX_API_INTERNAL_PORT:?}
+      MOODLE_PUBLIC_URL: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}
+      DASHBOARD_PUBLIC_URL: http://${DOMAIN_IP:?}:${CHAT_PORT:?}
+      CHAT_AUTH_CACHE_SECONDS: ${CHAT_AUTH_CACHE_SECONDS:?}
+      CHAT_SESSION_POLL_SECONDS: ${CHAT_SESSION_POLL_SECONDS:?}
+      CHAT_STREAM_POLL_SECONDS: ${CHAT_STREAM_POLL_SECONDS:?}
     ports:
-      - "5000:5000"
+      - "${CHAT_PORT:?}:${CHAT_INTERNAL_PORT:?}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ['CHAT_INTERNAL_PORT'], timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    cpus: ${CHAT_CPUS:?}
+    mem_limit: ${CHAT_MEM_LIMIT:?}
+    logging: *logging
 
-  ll_mongo:
-    image: mongo:3.4
-    restart: unless-stopped
-    volumes:
-      - ./ll-docker/data/mongo:/data/db
-    networks:
-      default:
-        aliases:
-          - mongo
-
-
-
-  ll_xapi:
-    image: learninglocker/xapi-service:2.1.10
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.1
     restart: unless-stopped
     environment:
-      MONGO_URL: ${LL_MONGO_URL}
-      MONGO_DB: ${LL_MONGO_DB}
-      REDIS_URL: ${LL_REDIS_URL}
-    depends_on:
-      - ll_mongo
-      - dlxr_redis
+      MTX_LOGLEVEL: ${MEDIAMTX_LOG_LEVEL:?}
+      MTX_WRITEQUEUESIZE: ${MEDIAMTX_WRITE_QUEUE_SIZE:?}
+      MTX_UDPMAXPAYLOADSIZE: ${MEDIAMTX_UDP_MAX_PAYLOAD_SIZE:?}
+      MTX_AUTHHTTPADDRESS: http://dlxr_api:${API_INTERNAL_PORT:?}/internal/mediamtx/auth?secret=${MEDIAMTX_HOOK_SECRET:?}
+      MTX_APIADDRESS: :${MEDIAMTX_API_INTERNAL_PORT:?}
+      MTX_METRICSADDRESS: :${MEDIAMTX_METRICS_INTERNAL_PORT:?}
+      MTX_WEBRTCADDRESS: :${MEDIAMTX_WEBRTC_PORT:?}
+      MTX_WEBRTCLOCALUDPADDRESS: :${MEDIAMTX_WEBRTC_UDP_PORT:?}
+      MTX_WEBRTCADDITIONALHOSTS: ${MEDIAMTX_WEBRTC_ICE_HOSTS:?}
+      MTX_WEBRTCALLOWORIGINS: http://${DOMAIN_IP:?}:${CHAT_PORT:?}
     volumes:
-      - ./ll-docker/data/xapi-storage:/usr/src/app/storage
-    networks:
-      default:
-        aliases:
-          - xapi
-
-  ll_api:
-    build: ./ll-docker/app
-    restart: unless-stopped
-    command: "node api/dist/server"
-    env_file:
-      - .env
-    environment:
-      DOMAIN_NAME: ${DOMAIN_IP}
-      REDIS_HOST: dlxr_redis
-      REDIS_PORT: 6379
-      REDIS_DB: 1
-    depends_on:
-      - ll_mongo
-      - dlxr_redis
-    volumes:
-      - ./ll-docker/data/app-storage:/opt/learninglocker/storage
-    networks:
-      default:
-        aliases:
-          - api
-
-  ll_ui:
-    build: ./ll-docker/app
-    restart: unless-stopped
-    command: "ui"
-    env_file:
-      - .env
-    environment:
-      DOMAIN_NAME: ${DOMAIN_IP}
-      REDIS_HOST: dlxr_redis
-      REDIS_PORT: 6379
-      REDIS_DB: 1
-    depends_on:
-      - ll_mongo
-      - dlxr_redis
-      - ll_api
-    volumes:
-      - ./ll-docker/data/app-storage:/opt/learninglocker/storage
-      - ./ll-docker/data/ui-logs:/opt/learninglocker/logs
-    networks:
-      default:
-        aliases:
-          - ui
-
-  ll_worker:
-    build: ./ll-docker/app
-    restart: unless-stopped
-    command: "node worker/dist/server"
-    env_file:
-      - .env
-    environment:
-      DOMAIN_NAME: ${DOMAIN_IP}
-      REDIS_HOST: dlxr_redis
-      REDIS_PORT: 6379
-      REDIS_DB: 1
-    depends_on:
-      - ll_mongo
-      - dlxr_redis
-    volumes:
-      - ./ll-docker/data/app-storage:/opt/learninglocker/storage
-
-  ll_nginx:
-    build: ./ll-docker/nginx
-    restart: unless-stopped
-    environment:
-      DOMAIN_NAME: ${DOMAIN_IP}
-    depends_on:
-      - ll_ui
-      - ll_xapi
+      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
     ports:
-      - "80:80"
-      - "443:443"
+      - "${MEDIAMTX_WEBRTC_PORT:?}:${MEDIAMTX_WEBRTC_PORT:?}/tcp"
+      - "${MEDIAMTX_WEBRTC_UDP_PORT:?}:${MEDIAMTX_WEBRTC_UDP_PORT:?}/udp"
+    cpus: ${MEDIAMTX_CPUS:?}
+    mem_limit: ${MEDIAMTX_MEM_LIMIT:?}
+    logging: *logging
 
+  # ---------------------------------------------------------------------------
+  # Moodle (LMS, identity provider, LTI 1.3 platform)
+  # ---------------------------------------------------------------------------
   moodle_mariadb:
     image: bitnamilegacy/mariadb:10.11
     restart: unless-stopped
     environment:
-      MARIADB_USER: ${MOODLE_DB_USER}
-      MARIADB_DATABASE: ${MOODLE_DB_NAME}
-      ALLOW_EMPTY_PASSWORD: ${MOODLE_DB_ALLOW_EMPTY_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${MOODLE_DB_ROOT_PASSWORD:?}
+      MARIADB_USER: ${MOODLE_DB_USER:?}
+      MARIADB_PASSWORD: ${MOODLE_DB_PASSWORD:?}
+      MARIADB_DATABASE: ${MOODLE_DB_NAME:?}
+      MARIADB_PORT_NUMBER: ${MARIADB_INTERNAL_PORT:?}
+      MARIADB_CHARACTER_SET: utf8mb4
+      MARIADB_COLLATE: utf8mb4_unicode_ci
     volumes:
       - moodle_mariadb_data:/bitnami/mariadb
+    healthcheck:
+      test: ["CMD", "/opt/bitnami/scripts/mariadb/healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    stop_grace_period: 30s
+    cpus: ${MARIADB_CPUS:?}
+    mem_limit: ${MARIADB_MEM_LIMIT:?}
+    logging: *logging
 
   moodle:
-    image: bitnamilegacy/moodle:4.3
+    image: bitnamilegacy/moodle:4.5
     restart: unless-stopped
-    ports:
-      - "8080:8080"
-      - "8443:8443"
+    # Runs the normal Bitnami setup, then moodle/configure.php (accounts,
+    # course, LTI tool and activity - idempotent), then Apache.
+    entrypoint: ["/bin/bash", "/opt/dlxr/entrypoint.sh"]
+    command: []
+    depends_on:
+      moodle_mariadb:
+        condition: service_healthy
     environment:
-      MOODLE_DATABASE_HOST: ${MOODLE_DATABASE_HOST}
-      MOODLE_DATABASE_PORT_NUMBER: ${MOODLE_DATABASE_PORT_NUMBER}
-      MOODLE_DATABASE_USER: ${MOODLE_DB_USER}
-      MOODLE_DATABASE_NAME: ${MOODLE_DB_NAME}
-      ALLOW_EMPTY_PASSWORD: ${MOODLE_DB_ALLOW_EMPTY_PASSWORD}
-      MOODLE_URL: http://${DOMAIN_IP}:8080
-      MOODLE_SITE_NAME: ${MOODLE_SITE_NAME}
-      MOODLE_USERNAME: ${MOODLE_USERNAME}
-      MOODLE_PASSWORD: ${MOODLE_PASSWORD}
+      MOODLE_HOST: ${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}
+      APACHE_HTTP_PORT_NUMBER: ${MOODLE_INTERNAL_PORT:?}
+      MOODLE_DATABASE_TYPE: mariadb
+      MOODLE_DATABASE_HOST: moodle_mariadb
+      MOODLE_DATABASE_PORT_NUMBER: ${MARIADB_INTERNAL_PORT:?}
+      MOODLE_DATABASE_NAME: ${MOODLE_DB_NAME:?}
+      MOODLE_DATABASE_USER: ${MOODLE_DB_USER:?}
+      MOODLE_DATABASE_PASSWORD: ${MOODLE_DB_PASSWORD:?}
+      MOODLE_USERNAME: ${MOODLE_ADMIN_USER:?}
+      MOODLE_PASSWORD: ${MOODLE_ADMIN_PASSWORD:?}
+      MOODLE_EMAIL: ${MOODLE_ADMIN_EMAIL:?}
+      MOODLE_SITE_NAME: ${MOODLE_SITE_NAME:?}
+      MOODLE_CRON_MINUTES: ${MOODLE_CRON_MINUTES:?}
+      DLXR_MOODLE_WWWROOT: http://${DOMAIN_IP:?}:${MOODLE_HTTP_PORT:?}
+      DLXR_API_PUBLIC_URL: http://${DOMAIN_IP:?}:${API_PORT:?}
+      DLXR_LTI_PUBLIC_KEY_FILE: /opt/dlxr-keys/public.key
+      MOODLE_WS_SERVICE: ${MOODLE_WS_SERVICE:?}
+      LTI_TOOL_NAME: ${LTI_TOOL_NAME:?}
+      LTI_CLIENT_ID: ${LTI_CLIENT_ID:?}
+      LTI_DEPLOYMENT_ID: ${LTI_DEPLOYMENT_ID:?}
+      SEED_COURSE_FULLNAME: ${SEED_COURSE_FULLNAME:?}
+      SEED_COURSE_SHORTNAME: ${SEED_COURSE_SHORTNAME:?}
+      SEED_COURSE_CATEGORY: ${SEED_COURSE_CATEGORY:?}
+      SEED_LTI_ACTIVITY_NAME: ${SEED_LTI_ACTIVITY_NAME:?}
+      SEED_PROFESSOR_USERNAME: ${SEED_PROFESSOR_USERNAME:?}
+      SEED_PROFESSOR_PASSWORD: ${SEED_PROFESSOR_PASSWORD:?}
+      SEED_PROFESSOR_EMAIL: ${SEED_PROFESSOR_EMAIL:?}
+      SEED_PROFESSOR_FIRSTNAME: ${SEED_PROFESSOR_FIRSTNAME:?}
+      SEED_PROFESSOR_LASTNAME: ${SEED_PROFESSOR_LASTNAME:?}
+      SEED_STUDENT_COUNT: ${SEED_STUDENT_COUNT:?}
+      SEED_STUDENT_1_USERNAME: ${SEED_STUDENT_1_USERNAME:?}
+      SEED_STUDENT_1_PASSWORD: ${SEED_STUDENT_1_PASSWORD:?}
+      SEED_STUDENT_1_EMAIL: ${SEED_STUDENT_1_EMAIL:?}
+      SEED_STUDENT_1_FIRSTNAME: ${SEED_STUDENT_1_FIRSTNAME:?}
+      SEED_STUDENT_1_LASTNAME: ${SEED_STUDENT_1_LASTNAME:?}
+      SEED_STUDENT_2_USERNAME: ${SEED_STUDENT_2_USERNAME:?}
+      SEED_STUDENT_2_PASSWORD: ${SEED_STUDENT_2_PASSWORD:?}
+      SEED_STUDENT_2_EMAIL: ${SEED_STUDENT_2_EMAIL:?}
+      SEED_STUDENT_2_FIRSTNAME: ${SEED_STUDENT_2_FIRSTNAME:?}
+      SEED_STUDENT_2_LASTNAME: ${SEED_STUDENT_2_LASTNAME:?}
+      SEED_STUDENT_3_USERNAME: ${SEED_STUDENT_3_USERNAME:?}
+      SEED_STUDENT_3_PASSWORD: ${SEED_STUDENT_3_PASSWORD:?}
+      SEED_STUDENT_3_EMAIL: ${SEED_STUDENT_3_EMAIL:?}
+      SEED_STUDENT_3_FIRSTNAME: ${SEED_STUDENT_3_FIRSTNAME:?}
+      SEED_STUDENT_3_LASTNAME: ${SEED_STUDENT_3_LASTNAME:?}
+      SEED_STUDENT_4_USERNAME: ${SEED_STUDENT_4_USERNAME:?}
+      SEED_STUDENT_4_PASSWORD: ${SEED_STUDENT_4_PASSWORD:?}
+      SEED_STUDENT_4_EMAIL: ${SEED_STUDENT_4_EMAIL:?}
+      SEED_STUDENT_4_FIRSTNAME: ${SEED_STUDENT_4_FIRSTNAME:?}
+      SEED_STUDENT_4_LASTNAME: ${SEED_STUDENT_4_LASTNAME:?}
     volumes:
       - moodle_data:/bitnami/moodle
       - moodledata_data:/bitnami/moodledata
-    depends_on:
-      - moodle_mariadb
-
-  moodle_config_fixer:
-    image: bitnamilegacy/moodle:4.3
-    restart: "no"
-    depends_on:
-      - moodle
-    volumes:
-      - moodle_data:/bitnami/moodle
-    command: >
-      bash -c "
-      echo 'Waiting for Moodle config.php...';
-      while [ ! -f /bitnami/moodle/config.php ]; do sleep 5; done;
-      sleep 20;
-      sed -i 's|localhost|${DOMAIN_IP}|g' /bitnami/moodle/config.php;
-      sed -i 's|127.0.0.1|${DOMAIN_IP}|g' /bitnami/moodle/config.php;
-      php /opt/bitnami/moodle/admin/tool/replace/cli/replace.php --search=http://localhost:8080 --replace=http://${DOMAIN_IP}:8080 --non-interactive;
-      php /opt/bitnami/moodle/admin/tool/replace/cli/replace.php --search=http://127.0.0.1:8080 --replace=http://${DOMAIN_IP}:8080 --non-interactive;
-      php /opt/bitnami/moodle/admin/cli/purge_caches.php;
-      echo 'Moodle database completely patched for ${DOMAIN_IP}!';
-      "
-
-  prometheus:
-    image: prom/prometheus:v2.53.0
-    restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ./moodle:/opt/dlxr:ro
+      - type: bind
+        source: ./dlxr-api/lti-keys/public.key
+        target: /opt/dlxr-keys/public.key
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
-      - "9090:9090"
+      - "${MOODLE_HTTP_PORT:?}:${MOODLE_INTERNAL_PORT:?}"
+    healthcheck:
+      test: ["CMD", "/opt/bitnami/php/bin/php", "/opt/dlxr/healthcheck.php"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 900s
+    stop_grace_period: 30s
+    cpus: ${MOODLE_CPUS:?}
+    mem_limit: ${MOODLE_MEM_LIMIT:?}
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Learning Locker (LRS). The API forwards every xAPI statement to ll_xapi.
+  # ---------------------------------------------------------------------------
+  ll_mongo:
+    image: mongo:3.4.24
+    restart: unless-stopped
+    command: ["mongod", "--port", "${LL_MONGO_INTERNAL_PORT:?}", "--wiredTigerCacheSizeGB", "${LL_MONGO_CACHE_GB:?}"]
     volumes:
-      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ll_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongo --quiet --port \"$$LL_MONGO_PORT\" --eval 'quit(db.runCommand({ping: 1}).ok ? 0 : 1)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 30
+    environment:
+      LL_MONGO_PORT: ${LL_MONGO_INTERNAL_PORT:?}
+    stop_grace_period: 30s
+    cpus: ${LL_MONGO_CPUS:?}
+    mem_limit: ${LL_MONGO_MEM_LIMIT:?}
+    logging: *logging
+
+  ll_xapi:
+    image: learninglocker/xapi-service:2.1.10
+    restart: unless-stopped
+    depends_on:
+      ll_mongo:
+        condition: service_healthy
+      dlxr_redis:
+        condition: service_healthy
+    environment:
+      EXPRESS_PORT: ${LL_XAPI_INTERNAL_PORT:?}
+      MONGO_URL: mongodb://ll_mongo:${LL_MONGO_INTERNAL_PORT:?}/${LL_MONGO_DB:?}
+      MONGO_DB: ${LL_MONGO_DB:?}
+      REDIS_URL: redis://dlxr_redis:${REDIS_INTERNAL_PORT:?}/${LL_REDIS_DB:?}
+      REDIS_PREFIX: ${LL_REDIS_PREFIX:?}
+      WINSTON_CONSOLE_LEVEL: ${LL_LOG_LEVEL:?}
+    volumes:
+      - ll_xapi_storage:/usr/src/app/storage
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:' + process.env.EXPRESS_PORT + '/data/xAPI/about', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    cpus: ${LL_XAPI_CPUS:?}
+    mem_limit: ${LL_XAPI_MEM_LIMIT:?}
+    logging: *logging
+
+  ll_api:
+    build: ./ll-docker/app
+    image: dlxr/learninglocker:v2.8.2
+    restart: unless-stopped
+    command: ["node", "api/dist/server"]
+    depends_on:
+      ll_mongo:
+        condition: service_healthy
+      dlxr_redis:
+        condition: service_healthy
+    environment: *ll-app-env
+    volumes:
+      - ll_app_storage:/opt/learninglocker/storage
+    cpus: ${LL_APP_CPUS:?}
+    mem_limit: ${LL_APP_MEM_LIMIT:?}
+    logging: *logging
+
+  ll_ui:
+    image: dlxr/learninglocker:v2.8.2
+    restart: unless-stopped
+    command: ["node", "ui/dist/server"]
+    depends_on:
+      - ll_api
+    environment: *ll-app-env
+    volumes:
+      - ll_app_storage:/opt/learninglocker/storage
+    cpus: ${LL_APP_CPUS:?}
+    mem_limit: ${LL_APP_MEM_LIMIT:?}
+    logging: *logging
+
+  ll_worker:
+    image: dlxr/learninglocker:v2.8.2
+    restart: unless-stopped
+    command: ["node", "worker/dist/server"]
+    depends_on:
+      - ll_api
+    environment: *ll-app-env
+    volumes:
+      - ll_app_storage:/opt/learninglocker/storage
+    cpus: ${LL_APP_CPUS:?}
+    mem_limit: ${LL_APP_MEM_LIMIT:?}
+    logging: *logging
+
+  # One-shot: creates the LL admin, organisation, store and the xAPI client
+  # (LRS_KEY/LRS_SECRET) used by the API. Safe to run on every start.
+  ll_setup:
+    image: dlxr/learninglocker:v2.8.2
+    restart: "no"
+    command: ["node", "/opt/dlxr/ll-setup.js"]
+    depends_on:
+      ll_mongo:
+        condition: service_healthy
+      ll_api:
+        condition: service_started
+    environment:
+      <<: *ll-app-env
+      LL_ORGANISATION: ${LL_ORGANISATION:?}
+      LL_STORE_NAME: ${LL_STORE_NAME:?}
+      LL_ADMIN_EMAIL: ${LL_ADMIN_EMAIL:?}
+      LL_ADMIN_PASSWORD: ${LL_ADMIN_PASSWORD:?}
+      LL_PROFESSOR_EMAIL: ${SEED_PROFESSOR_EMAIL:?}
+      LL_PROFESSOR_PASSWORD: ${SEED_PROFESSOR_PASSWORD:?}
+      LRS_KEY: ${LRS_KEY:?}
+      LRS_SECRET: ${LRS_SECRET:?}
+    volumes:
+      - ./ll-docker/setup:/opt/dlxr:ro
+    logging: *logging
+
+  ll_nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    depends_on:
+      - ll_ui
+      - ll_xapi
+    environment:
+      LL_SERVER_NAME: ${DOMAIN_IP:?}
+      LL_NGINX_PORT: ${LL_NGINX_INTERNAL_PORT:?}
+      LL_UI_UPSTREAM: ll_ui:${LL_UI_INTERNAL_PORT:?}
+      LL_XAPI_UPSTREAM: ll_xapi:${LL_XAPI_INTERNAL_PORT:?}
+      NGINX_ENVSUBST_FILTER: ^LL_
+    volumes:
+      - ./ll-docker/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - type: bind
+        source: ./ll-docker/nginx/certs
+        target: /etc/nginx/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${LL_HTTPS_PORT:?}:${LL_NGINX_INTERNAL_PORT:?}"
+    cpus: ${LL_NGINX_CPUS:?}
+    mem_limit: ${LL_NGINX_MEM_LIMIT:?}
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Monitoring
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.5.5
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/dlxr/start.sh"]
+    environment:
+      PROMETHEUS_INTERNAL_PORT: ${PROMETHEUS_INTERNAL_PORT:?}
+      PROMETHEUS_SCRAPE_INTERVAL: ${PROMETHEUS_SCRAPE_INTERVAL:?}
+      PROMETHEUS_RETENTION_TIME: ${PROMETHEUS_RETENTION_TIME:?}
+      PROMETHEUS_RETENTION_SIZE: ${PROMETHEUS_RETENTION_SIZE:?}
+      API_TARGET: dlxr_api:${API_INTERNAL_PORT:?}
+      CHAT_TARGET: flask_chat:${CHAT_INTERNAL_PORT:?}
+      MEDIAMTX_TARGET: mediamtx:${MEDIAMTX_METRICS_INTERNAL_PORT:?}
+      NODE_EXPORTER_TARGET: node_exporter:${NODE_EXPORTER_INTERNAL_PORT:?}
+    volumes:
+      - ./monitoring/prometheus:/etc/dlxr:ro
       - prometheus_data:/prometheus
+    ports:
+      - "${ADMIN_BIND_IP:?}:${PROMETHEUS_PORT:?}:${PROMETHEUS_INTERNAL_PORT:?}"
+    cpus: ${PROMETHEUS_CPUS:?}
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:?}
+    logging: *logging
+
+  node_exporter:
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    # Host CPU, memory, load and disk. Network collectors are disabled: inside a
+    # container they would report the container's interfaces, not the host's.
+    # Video network quality comes from MediaMTX instead.
     command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--storage.tsdb.retention.time=7d'
-      - '--storage.tsdb.retention.size=500MB'
-      - '--web.console.libraries=/etc/prometheus/console_libraries'
-      - '--web.console.templates=/etc/prometheus/consoles'
-      - '--web.enable-lifecycle'
+      - --path.rootfs=/host
+      - --path.udev.data=/host/run/udev/data
+      - --web.listen-address=:${NODE_EXPORTER_INTERNAL_PORT:?}
+      - --no-collector.netdev
+      - --no-collector.netstat
+      - --no-collector.netclass
+      - --no-collector.sockstat
+      - --no-collector.arp
+      - --no-collector.conntrack
+      - --no-collector.wifi
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|var/lib/kubelet/.+)($$|/)
+    volumes:
+      - /:/host:ro,rslave
+    cpus: ${NODE_EXPORTER_CPUS:?}
+    mem_limit: ${NODE_EXPORTER_MEM_LIMIT:?}
+    logging: *logging
 
   grafana:
-    image: grafana/grafana:11.1.0
+    image: grafana/grafana:12.4.12
     restart: unless-stopped
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
-    ports:
-      - "3000:3000"
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
+      - dlxr_db
+    environment:
+      GF_SERVER_HTTP_PORT: ${GRAFANA_INTERNAL_PORT:?}
+      GF_SERVER_ROOT_URL: http://${DOMAIN_IP:?}:${GRAFANA_PORT:?}/
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/dlxr-dashboards/dlxr_kpis.json
+      DLXR_PROMETHEUS_URL: http://prometheus:${PROMETHEUS_INTERNAL_PORT:?}
+      DLXR_DB_ADDRESS: dlxr_db:${DB_INTERNAL_PORT:?}
+      DLXR_DB_NAME: ${DB_NAME:?}
+      DLXR_DB_READONLY_USER: ${DB_READONLY_USER:?}
+      DLXR_DB_READONLY_PASSWORD: ${DB_READONLY_PASSWORD:?}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/var/lib/dlxr-dashboards:ro
+    ports:
+      - "${GRAFANA_PORT:?}:${GRAFANA_INTERNAL_PORT:?}"
+    cpus: ${GRAFANA_CPUS:?}
+    mem_limit: ${GRAFANA_MEM_LIMIT:?}
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # End-to-end test (simulated headset). Not started by `up`; run with:
+  #   ./scripts/smoke-test.sh
+  # ---------------------------------------------------------------------------
+  smoke_test:
+    profiles: ["test"]
+    build: ./tests
+    image: dlxr/smoke-test:local
+    network_mode: host
+    env_file:
+      - .env
+    logging: *logging
 
 volumes:
   dlxr_pgdata:
+  dlxr_redisdata:
   moodle_mariadb_data:
   moodle_data:
   moodledata_data:
+  ll_mongo_data:
+  ll_xapi_storage:
+  ll_app_storage:
   prometheus_data:
   grafana_data:

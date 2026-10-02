@@ -1,0 +1,29 @@
+# Rendered by start.sh: every dollar-brace placeholder is replaced with its value from .env.
+global:
+  scrape_interval: ${PROMETHEUS_SCRAPE_INTERVAL}
+  evaluation_interval: ${PROMETHEUS_SCRAPE_INTERVAL}
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:${PROMETHEUS_INTERNAL_PORT}']
+
+  # DLXR API: live telemetry histograms + session/run gauges read from PostgreSQL
+  - job_name: dlxr_api
+    static_configs:
+      - targets: ['${API_TARGET}']
+
+  # Supervisor dashboard: chat messages, joins, HTTP requests
+  - job_name: flask_chat
+    static_configs:
+      - targets: ['${CHAT_TARGET}']
+
+  # MediaMTX: per-stream bytes, per-WebRTC-session RTP jitter/loss, viewers
+  - job_name: mediamtx
+    static_configs:
+      - targets: ['${MEDIAMTX_TARGET}']
+
+  # Host CPU / memory / load / disk (MediaMTX runs on this host)
+  - job_name: node_exporter
+    static_configs:
+      - targets: ['${NODE_EXPORTER_TARGET}']
