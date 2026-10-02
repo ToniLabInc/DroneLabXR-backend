@@ -408,6 +408,7 @@ services:
 
   ll_ui:
     image: dlxr/learninglocker:v2.8.2
+    pull_policy: never  # built locally by ll_api
     restart: unless-stopped
     command: ["node", "ui/dist/server"]
     depends_on:
@@ -421,6 +422,7 @@ services:
 
   ll_worker:
     image: dlxr/learninglocker:v2.8.2
+    pull_policy: never  # built locally by ll_api
     restart: unless-stopped
     command: ["node", "worker/dist/server"]
     depends_on:
@@ -436,6 +438,7 @@ services:
   # (LRS_KEY/LRS_SECRET) used by the API. Safe to run on every start.
   ll_setup:
     image: dlxr/learninglocker:v2.8.2
+    pull_policy: never  # built locally by ll_api
     restart: "no"
     command: ["node", "/opt/dlxr/ll-setup.js"]
     depends_on:
