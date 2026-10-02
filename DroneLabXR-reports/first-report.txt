@@ -1,0 +1,298 @@
+
+ 
+
+D.4.2 Open Call Partner Report
+
+
+Document Summary Information
+Project number:	101139172
+Project Title 	6G-PATH: 6G Pilots and Trials Through Europe
+Acronym	6G-PATH
+Start Date 	1 January 2024	Duration 	36 months 
+Project URL 	www.6gpath.eu
+
+Deliverable 	D4.2 – Open Call Partner Report (Planning)
+Work Package 	 WP4 – Open Calls
+Contractual due date	M2 (March 2026)	Actual submission date	March 2026
+Type 		Dissemination Level 	CO (Confidential)
+Lead Beneficiary 	University of the Peloponnese (UoP)	Classification Level	Internal
+Responsible Author 	Michail Batistatos
+Contributors 	N. Sagias, K. Gazouleas, V. Sakellariou, A. Mazilu, I. Chrysostomides
+Peer reviewer(s)	6G-PATH Consortium
+
+
+Revision history (including peer reviewing & quality control)
+Version	Issue Date	% Complete	Changes	Contributor(s)
+v1.0		0	Initial Deliverable Structure	ALB, F6S, ONE
+				
+				
+				
+				
+				
+				
+				
+				
+
+
+Disclaimer
+This document reflects only the author’s/authors’ view. The European Commission is not responsible for any use that may be made of the information it contains.
+While the information contained in the documents is believed to be accurate, the author(s) or any other participant in the 6G-PATH consortium make no warranty of any kind with regard to this material including, but not limited to the implied warranties of merchantability and fitness for a particular purpose.
+Neither the 6G-PATH Consortium nor any of its members, their officers, employees or agents shall be responsible or liable in negligence or otherwise howsoever in respect of any inaccuracy or omission herein.
+Without derogating from the generality of the foregoing neither the 6G-PATH Consortium nor any of its members, their officers, employees or agents shall be liable for any direct or indirect or consequential loss or damage caused by or arising from any information advice or inaccuracy or omission herein.
+
+Copyright message
+© 6G-PATH Consortium. This deliverable contains original unpublished work except where clearly indicated otherwise. Acknowledgement of previously published material and of the work of others has been made through appropriate citation, quotation or both. Reproduction is authorised provided the source is acknowledged.
+
+
+
+
+
+
+
+
+
+Table of Contents
+Contents
+1	Planning	5
+1.1	Use case	5
+1.2	Stakeholders	6
+1.3	Experiment Plan	6
+1.4	KVI and KPI Methodology	8
+1.4.1	Validation Methodology	8
+1.4.2	KVIs Definition	8
+1.4.3	KPIs Definition	8
+1.5	Planned Public Events	9
+1.6	Risks and Mitigation Plans	9
+1.7	Ethics and Security	10
+2	References	15
+Annex I: Example Annex title	16
+
+
+List of Figures
+Figure 1: Gantt Chart	7
+
+
+List of Tables
+Table 1: Use Case Summary	5
+Table 2: Stakeholders Overview	6
+Table 3: Experiment Plan	6
+Table 4: KVIs description	8
+Table 5: KPIs description	8
+Table 6: Public Showcases	9
+Table 7: Dissemination and Communication Events	9
+Table 8: Risks	9
+Table 9: Ethics Issues	10
+
+
+Glossary of terms and abbreviations used
+Abbreviation / Term	Description
+DLXR	DroneLabXR – Project Acronym
+UAV	Unmanned Aerial Vehicle
+HRC	Human-Robot Collaboration
+XR	Extended Reality (VR/AR/MR)
+LTI	Learning Tools Interoperability
+xAPI	Experience API (learning analytics standard)
+LMS	Learning Management System
+LRS	Learning Record Store
+ELCM	Experiment Lifecycle Manager
+KPI	Key Performance Indicator
+KVI	Key Value Indicator
+ORO	Orange Romania – 5G Labs Testbed
+QoS	Quality of Service
+QoE	Quality of Experience
+MTP	Motion-to-Photon (latency)
+SUS	System Usability Scale
+TRL	Technology Readiness Level
+eMBB	Enhanced Mobile Broadband
+URLLC	Ultra-Reliable Low-Latency Communication
+OpenXR	Open standard for XR device access
+RTT	Round-Trip Time
+UoP	University of the Peloponnese
+
+
+1	Planning
+1.1	Use case 
+
+Table 1: Use Case Summary
+Use Case Name: DroneLabXR – Immersive UAV & HRC Training over 6G Edge
+Testbed Owner	ORO (Orange 5G Labs – Bucharest & Iași)
+Experiment Owner	University of the Peloponnese (UoP) – Special Account for Research Funds
+6G-PATH Technologies	Edge/Cloud Continuum (Kubernetes), Network Slicing (eMBB/URLLC), ELCM (Experiment Lifecycle Manager), Monitoring (Prometheus/Grafana), VPN-based secure access
+Description
+DroneLabXR (DLXR) delivers an immersive XR-based training solution for Unmanned Aerial Vehicle (UAV) operations and Human-Robot Collaboration (HRC). The system enables learners to acquire UAV/HRC skills safely through five progressive simulated missions, reducing reliance on physical drones while increasing scalability and accessibility. Built on Unity (LTS) with OpenXR support, the solution is containerised and deployed on the ORO (Orange Romania) testbed edge infrastructure. Performance is assessed across slice profiles (eMBB vs URLLC-like) Data collection spans network KPIs (latency, jitter), application KPIs (motion-to-photon), and learning KPIs (mission success rate, time-to-competence). Educator dashboards visualise these links to demonstrate the pedagogical value of Beyond-5G networks. The project aligns with the Education vertical of 6G-PATH, specifically addressing the ORO_01 use case topic: XR/VR content development and integration into Education platforms.
+Objectives
+O1: Develop five interactive XR missions covering UAV basics, navigation, autonomous planning, post-flight data analysis and swarm coordination, with didactic scaffolding and adaptive feedback. O2: Ensure seamless integration with education platforms via LTI 1.3 (authentication, grade passback) and xAPI (detailed learner analytics), turning XR missions into formal, trackable learning activities. O3: Deploy the application on the ORO testbed edge infrastructure, validating Beyond-5G benefits through latency, stability and QoE measurements. O4: Deliver educator dashboards correlating network conditions, XR performance and learner outcomes, offering actionable insights. O5: Conduct validation with at least 20 learners, assessing usability, learning gains and system resilience.
+
+
+
+
+
+
+
+
+Architecture
+ 
+The architecture comprises three layers: (1) the XR Client layer, built in Unity/OpenXR, running on HMDs and communicating with backend services; (2) the Backend Services layer, including telemetry APIs, LRS (Learning Record Store), LMS connectors (LTI 1.3/xAPI) and analytics engines, all containerised via Helm charts on ORO’s edge nodes; and (3) the ORO Infrastructure layer, providing edge computing, network slicing (eMBB/URLLC), monitoring (Prometheus/Grafana) and ELCM for automated experiment lifecycle management. The XR application communicates with backend services deployed at the edge to minimise latency. Network slicing enables differentiated QoS for comparative testing across slice profiles.
+Impact
+DroneLabXR provides a replicable model for immersive technical education, demonstrating how Beyond-5G connectivity enhances both performance and learning outcomes. By using open standards (OpenXR, LTI, xAPI), the solution is scalable across sectors and transferable to domains such as Smart Cities or Farming. Quantitatively, the project targets a 20% increase in learner mission success rates, a 30% reduction in time-to-competence.
+
+
+1.2	Stakeholders
+Table 2: Stakeholders Overview
+Stakeholders
+Identification	Roles
+University of the Peloponnese (UoP)	Lead beneficiary and experiment owner. Responsible for XR content development, LMS integration, pilot execution, KPI definition, data analysis and dissemination.
+ORO (Orange Romania – 5G Labs)	Testbed owner. Provides 6G/5G edge infrastructure (Kubernetes, network slicing, monitoring tools, ELCM) and technical support for deployment and testing.
+6G-PATH Consortium	Programme-level coordination and peer review. Provides framework alignment, reporting templates and access to shared resources.
+Pilot Learners (UoP students/staff)	End users participating in XR training missions during the validation phase. Will provide usability feedback and learning outcome data.
+Professionals	Professionals related to UAV activities.
+
+1.3	Experiment Plan
+Table 3: Experiment Plan
+Experiment Plan
+Roadmap
+The DroneLabXR project spans 9 months organised into three consecutive phases aligned with the 6G-PATH Programme payment scheme (20% – 40% – 40%). Phase 1 (M1–M2): Specification and Design – Define learning objectives, develop mission storyboards, draft system architecture and establish KPI framework. Phase 2 (M3–M6): Development and Deployment – Develop five XR missions in Unity/OpenXR, implement LMS connectors, containerise backend services and integrate monitoring tools on ORO testbed. Phase 3 (M7–M9): Validation and Evaluation – create and test ELCM recipes, pilot with at least 20 learners, collect KPI datasets, refine missions and prepare dissemination and exploitation materials.
+ 
+Figure 1: Gantt Chart
+
+
+Development and Integration Phases
+Phase 1 – Specification and Design (M1–M2): The team defines learning objectives and expected outcomes for five XR training missions aligned with UAV/HRC curricula. Detailed mission storyboards are developed with narrative, interactive elements and assessment points. The system architecture is drafted specifying how the XR application, backend services, LMS connectors and ORO infrastructure interact. A KPI framework is established covering network metrics (latency, jitter, throughput), application metrics (motion-to-photon, frame stability) and learning metrics (task success rates, time-to-competence). Phase 2 – Development and Deployment (M3–M6): This phase covers XR mission development in Unity (LTS) with OpenXR support, using tools for runtime compatibility, implementation of LMS connectors (LTI 1.3 for authentication/grade passback, xAPI for fine-grained learner tracking into an LRS), deployment of containerised backend services (telemetry API, educator dashboards, analytics engine) orchestrated with Kubernetes on the ORO testbed edge, creation of ELCM recipes for automated experiment execution and integration of Prometheus/Grafana monitoring. Phase 3 – Validation and Evaluation (M7–M9): A pilot with at least 20 learners tests the XR missions in educational settings. KPI data is collected across network, application and learning layers. Results reveal how network performance influences XR quality and learner outcomes. Missions and dashboards are refined based on pilot results.
+Showcase Technical Execution
+The planned showcases will demonstrate the full DroneLabXR pipeline in action on the ORO testbed. Key components include: (1) XR Training Application: five modular missions built in Unity/OpenXR, progressing from basic flight navigation to advanced swarm coordination, each with didactic scaffolding, assessment rubrics and adaptive feedback; (2) Edge-Deployed Backend: containerised telemetry API, LRS and analytics engine running on ORO Kubernetes edge nodes, ensuring low-latency data flow between the XR client and monitoring infrastructure; (3) LMS Integration: LTI 1.3 connectors with Moodle, automatic grade passback and xAPI statements capturing fine-grained learner interactions; (4) Educator Dashboard: a web-based visualisation tool correlating network KPIs (RTT, jitter), application KPIs (motion-to-photon latency, frame stability) and learning KPIs (mission success rate, time-to-competence); (5) ELCM Recipes: automated experiment scripts defining slice selection, workload variation and metric collection for repeatable, comparable demonstrations across showcase events.
+
+1.4	KVI and KPI Methodology
+1.4.1	Validation Methodology
+Automated collection uses ORO’s testbed monitoring stack (Prometheus/Grafana) for network KPIs (latency, jitter, throughput) and OpenXR runtime telemetry for application KPIs (motion-to-photon latency, frame rate stability). Trials involving at least 20 learners, with task completion times, error counts and subjective usability scores. Comparative measurements will be conducted between the edge versus baseline existing network configurations.
+1.4.2	KVIs Definition
+Table 4: KVIs description
+KVI	Description	Target Value	Methodology
+KVI1 – Educator Adoption	Number of educators or departments expressing willingness to adopt DroneLabXR after the pilot	≥3 educators or departments	Post-pilot surveys
+KVI2 – Reusability of Outputs	Reuse of ELCM recipes, integration connectors or dashboards by other projects/institutions	Reuse by at least 1 project/institution	Tracking of open resource downloads and adoption
+KVI3 – Satisfaction and Engagement	Learner satisfaction gauged through SUS surveys (SUS > 80) and completion rates across missions	SUS > 80; completion rate > 80%	Post-mission user surveys and completion logs
+
+
+1.4.3	KPIs Definition
+Table 5: KPIs description
+KPI	Description	Target Value
+KPI1 – Network RTT	One-way latency between XR client and edge services. Measured via IT/ORO NWDAF analytics.	Baseline: ~40–50 ms; Target:
+>= 40% reduction in RTT compared to the baseline network
+KPI2 – Jitter (ms)	Variation in packet delay (UE↔edge).	Baseline: ~15–20 ms; Target: ≤10 ms
+KPI3 – XR Motion-to-Photon (MTP)	Time from user motion to frame display on HMD. Measured via OpenXR runtime telemetry.	Baseline: TBD (Phase 1); Target: median ≤40 ms, 90p ≤55 ms
+KPI4 – Mission Success Rate	% of learners completing Mission 2 within allocated time.	Baseline: 60% (lab); Target: ≥75%
+KPI5 – Time-to-Competence	Minutes for a learner to complete Mission 1 with minimal instructor input.	Baseline: 35 min; Target: 25 min
+KPI6 – SUS Score	System Usability Scale score from post-mission user survey.	Baseline: n/a; Target: ≥80
+
+
+1.5	Planned Public Events 
+Table 6: Public Showcases
+Showcases	Description	Participants	Date
+Showcase 1: Pilot Validation Event	Full pilot session with 10+ learners completing missions. Live dashboard demonstration. Educator feedback collection.	10+	M8
+Showcase 2: Final Project Event	End-of-project event including hands-on trials from learners and stakeholders on the final and refined system.	20+	M9
+
+Table 7: Dissemination and Communication Events
+Dissemination and Communication	Description	Date
+Academic Paper Submission	Preparation and submission of at least one peer-reviewed paper to a conference or journal.	M9
+Workshops (≥2)	Hands-on events for learners and stakeholders, covering XR missions and LMS deployment. At least 2 events planned.	M8–M9
+Online Tutorials and Webinars	Recorded tutorials and webinars explaining the XR missions and how to deploy them within institutional LMSs. Shared openly.	M6–M9
+Press Releases (≥3)	Project milestone announcements distributed to academic, industry and regional media channels.	M9
+Social Media Updates	Regular updates, screenshots and demonstration videos on project social media channels for broader visibility.	M1–M9
+
+1.6	 Risks and Mitigation Plans
+Table 8: Risks
+Description of Risk	Severity: Low/Medium/High	Likelihood	Proposed Risk Mitigation Measures
+XR performance and device heterogeneity: Different XR headsets and GPUs may deliver variable performance.	Medium	Medium	Follow OpenXR profiles with adjustable quality presets; test on at least two device classes; performance budgets ≤10 ms per frame.
+Integration complexity with ORO testbed: Deploying containerised services and configuring network slices may introduce delays.	Medium	Medium	Close coordination with ORO from Phase 1; dry-run experiments in parallel with development; ELCM recipes for automated deployment.
+Network QoS instability: Slicing may not provide stable performance during experiments.	Medium	Low	Define fallback profiles (baseline eMBB); comparative evaluation (edge vs central) to provide useful data even with unstable slices.
+Motion discomfort for novice VR users: Extended use may cause nausea or fatigue.	Low–Medium	Medium	Comfort options (snap-turning, vignette, seated mode); short mission durations (~10–12 min); continuous feedback collection.
+Insufficient learner engagement or drop-outs: Missions perceived as too complex or not engaging.	Medium	Low	Iterative co-design with instructors; scaffolding (step-by-step guidance, checkpoints); adaptive difficulty levels.
+Limited availability of learners for pilot testing.	Medium	Medium	Early agreement with UoP departments; blended sessions (on-campus and remote); staggered testing sessions.
+Time constraints for content development: Nine-month timeline creates pressure on Unity development.	Medium	Medium	Clear scoping from Phase 1; prioritise core features; CI/CD pipelines to accelerate build-test cycles.
+Staffing limitations: Illness or turnover in the small team.	Low–Medium	Low	Cross-training of team members; modular documentation; ability to reallocate PMs if necessary.
+
+1.7	Ethics and Security
+Table 9: Ethics Issues
+1. HUMAN EMBRYONIC STEM CELLS AND HUMAN EMBRYOS 		Comments
+Does this activity involve Human Embryonic Stem Cells (hESCs)? 	Yes ☐  No ☒	
+If YES: 	Will they be directly derived from embryos within this project? 	Yes ☐  No ☒	
+	Are they previously established cells lines? 	Yes ☐  No ☒	
+	Are the cell lines registered in the European registry for human embryonic stem cell lines? 	Yes ☐  No ☒	
+Does this activity involve the use of human embryos? 	Yes ☐  No ☒	
+If YES:	Will the activity lead to their destruction? 	Yes ☐  No ☒	
+2. HUMANS 		Comments
+Does this activity involve human participants? 	Yes ☒  No ☐	
+If YES:	Are they volunteers for non-medical studies (e.g. social or human sciences research)? 	Yes ☒  No ☐	
+	Are they healthy volunteers for medical studies? 	Yes ☐  No ☒	
+	Are they patients for medical studies? 	Yes ☐  No ☒	
+	Are they potentially vulnerable individuals or groups? 	Yes ☐  No ☒	
+	Are they children/minors? 	Yes ☐  No ☒	
+	Are they other persons unable to give informed consent? 	Yes ☐  No ☒	
+Does this activity involve interventions (physical also including imaging technology, behavioral treatments, etc.) on the study participants? 	Yes ☐  No ☒	
+If YES:	Does it involve invasive techniques? 	Yes ☐  No ☒	
+	Does it involve collection of biological samples? 	Yes ☐  No ☒	
+Does this activity involve conducting a clinical study as defined by the Clinical Trial Regulation (EU 536/2014)? (using pharmaceuticals, biologicals, radiopharmaceuticals, or advanced therapy medicinal products) 	Yes ☐  No ☒	
+If YES:	Is it a clinical trial? 	Yes ☐  No ☒	
+	Is it a low-intervention clinical trial? 	Yes ☐  No ☒	
+3. HUMAN CELLS / TISSUES (not covered by section 1) 		Comments
+Does this activity involve the use of human cells or tissues? 	Yes ☐  No ☒	
+If YES:	Are they human embryonic or fetal cells or tissues? 	Yes ☐  No ☐	
+	Are they available commercially? 	Yes ☐  No ☐	
+	Are they obtained within this project? 	Yes ☐  No ☐	
+	Are they obtained from another project, laboratory or institution? 	Yes ☐  No ☐	
+	Are they obtained from biobank? 	Yes ☐  No ☐	
+4. PERSONAL DATA 		Comments
+Does this activity involve processing of personal data? 	Yes ☐  No ☒	
+If YES:	Does it involve the processing of special categories of personal data (e.g.: sexual lifestyle, ethnicity, genetic, biometric and health data, political opinion, religious or philosophical beliefs)? 	Yes ☐  No ☐	
+	If YES:	Does it involve processing of genetic, biometric or health data?	Yes ☐  No ☐	
+	Does it involve profiling, systematic monitoring of individuals, or processing of large scale of special categories of data or intrusive methods of data processing (such as, surveillance, geolocation tracking etc.)? 	Yes ☐  No ☐	
+Does this activity involve further processing of previously collected personal data (including use of preexisting data sets or sources, merging existing data sets)? 	Yes ☐  No ☒	
+Is it planned to export personal data from the EU to non-EU countries? 	Yes ☐  No ☒	
+If YES:	Specify the type of personal data and countries involved: 
+		
+Is it planned to import personal data from non-EU countries into the EU or from a non-EU country to another non-EU country? 	Yes ☐  No ☒	
+If YES:	Specify the type of personal data and countries involved 
+		
+Does this activity involve the processing of personal data related to criminal convictions or offences? 	Yes ☐  No ☒	
+5. ANIMALS 		Comments
+Does this activity involve animals? 	Yes ☐  No ☒	
+If YES:	Are they vertebrates? 	Yes ☐  No ☐	
+	Are they non-human primates (NHP)?	Yes ☐  No ☐	
+	Are they genetically modified? 	Yes ☐  No ☐	
+	Are they cloned farm animals? 	Yes ☐  No ☐	
+	Are they endangered species? 	Yes ☐  No ☐	
+6. NON-EU COUNTRIES 		Comments
+Will some of the activities be carried out in non-EU countries? 	Yes ☐  No ☒	
+If YES:	Specify the countries: 		
+In case non-EU countries are involved, do the activities undertaken in these countries raise potential ethics issues? 	Yes ☐  No ☒	
+If YES: 	Specify the countries: 		
+Is it planned to use local resources (e.g. animal and/or human tissue samples, genetic material, live animals, human remains, materials of historical value, endangered fauna or flora samples, etc.)? 	Yes ☐  No ☒	
+Is it planned to import any material (other than data) from non-EU countries into the EU or from a non-EU country to another non-EU country? 	Yes ☐  No ☒	
+If YES:	Specify material and countries involved: 		
+Is it planned to export any material (other than data) from the EU to non-EU countries?	Yes ☐  No ☒	
+If YES:	Specify material and countries involved: 		
+Does this activity involve low and/or lower-middle income countries? (if yes, detail the benefit sharing actions planned)	Yes ☐  No ☒	
+Could the situation in the country put the individuals taking part in the activity at risk? 	Yes ☐  No ☒	
+7. ENVIRONMENT, HEALTH and SAFETY 		Comments
+Does this activity involve the use of substances or processes that may cause harm to the environment, to animals or plants (during the implementation of the activity or further to the use of the results, as a possible impact)? 	Yes ☐  No ☒	
+Does this activity deal with endangered fauna and/or flora / protected areas? 	Yes ☐  No ☒	
+Does this activity involve the use of substances or processes that may cause harm to humans, including those performing the activity (during the implementation of the activity or further to the use of the results, as a possible impact)? 	Yes ☐  No ☒	
+8. ARTIFICIAL INTELLIGENCE 		Comments
+Does this activity involve the development, deployment and/or use of Artificial Intelligence based systems? (if yes, detail in the self-assessment whether that could raise ethical concerns related to human rights and values and detail how this will be addressed). 	Yes ☐  No ☒	
+9. OTHER ETHICS ISSUES 		Comments
+Are there any other ethics issues that should be taken into consideration? 	Yes ☐  No ☒	
+Please specify: (Maximum number of characters allowed: 1000) 
+
+	
+
+
+2	References
+[1] 6G-PATH Project, “6G Pilots and Trials Through Europe,” Grant Agreement No. 101139172, Horizon Europe, 2024.
+[2] ORO (Orange Romania), “Orange 5G Labs – Bucharest & Iași Testbed Technical Annex,” 6G-PATH OC2, 2025.
+[3] IMS Global Learning Consortium, “Learning Tools Interoperability (LTI) v1.3 Specification,” 2019.
+[4] Advanced Distributed Learning (ADL), “Experience API (xAPI) Specification v1.0.3,” 2016.
+[5] Khronos Group, “OpenXR Specification v1.0,” https://www.khronos.org/openxr/, 2019.
+[6] J. Brooke, “SUS: A Quick and Dirty Usability Scale,” Usability Evaluation in Industry, pp. 189–194, 1996.
+[7] European Commission, “Horizon Europe Work Programme 2023–2024: Digital, Industry and Space,” 2023.
+Annex I: Example Annex title
+Can be used for configuration descriptions, large test descriptions and recorded data/measurements.
+

@@ -1,0 +1,118 @@
+6G-PATH_WP5_Dataset_UC-ORO-01_DroneLabXR_UoP
+Field Identifier	Field description	Value type
+Dataset Identity fields
+Identifier	6G-PATH_WP5_Dataset_UC-ORO-01_DroneLabXR_UoP	String/text
+Version	1	Number
+Name of related Dataset	DroneLabXR Telemetry and Learner Analytics Dataset	String/text
+Date	From 01-01-2026 to 30-09-2026	Date
+SNS Project Name	6G-PATH	String/text
+Owner Name	University of the Peloponnese (UoP)	String/text
+Owner Contact email	mbatist@uop.gr	Email
+UoP	University of the Peloponnese (UoP) - Special Account for Research Funds	List<string>
+Dataset Short Description	This dataset collects learner telemetry and serious game interaction analytics for the DroneLabXR project. It includes drone physics parameters (position, velocity, orientation, battery levels), VR headset performance metrics (frame rate, Motion-to-Photon rendering latency), network conditions (Round-Trip Time, packet jitter) under eMBB and URLLC slice profiles, and standardized xAPI statements detailing student checkpoints, Waypoint additions, and emergency response performance.	Text
+Dataset related publication	linked_publications: https://doi.org/10.5281/zenodo.101139172	List<string>
+Dataset related Keywords	XR, UAV, HRC, Telemetry, xAPI, 5G Slicing, Edge Computing, Serious Games, Education	List<string>
+Dataset Object Characteristics
+GDPR and FAIR principles compliance statement	True	Boolean
+License type	CC-BY-4.0	String/text
+External dataset link	["https://zenodo.org/record/101139172"]	List<string>
+A. Underlay Network & Compute infrastructure
+Underlay Platform	Orange 5G Labs - Bucharest & Iasi Testbed	String
+Environment	indoors	String
+Network Infrastructure domain(s)	CORE, RAN, Transport, E2E	Enumeration
+Compute Infrastructure type	private-edge node	Enumeration
+RAN focused
+RAN 3GPP Release	Release 17	String
+New Radio Type	NR-SA	String
+RAN split	No-Split	String
+RAN focused technology	RIC	String
+Coverage Type	Single_Micro	String
+frequency band	n78	String
+Bandwidth (MHz)	100	Number
+Max number of end devices involved	20	Number
+End devices mobility model	static	String
+Network Core focused
+Network core Release release	Release 17	String
+Network Core Solution	Commercial	String
+Transport network focused
+Type of Transport	fiber_optics	String
+Compute environment focused
+Orchestrator type	Kubernetes	String
+GPU use	True	Boolean
+Virtualization type	Docker	String
+B. Service description
+Traffic origin	Application-originated traffic (serious game client, WebSocket telemetry, xAPI statements, WebRTC WHIP viewport stream)	String
+Traffic pattern	UL/DL UDP, UL TCP	String
+Slice type	Multi-slice	String
+Reference Plane	data plane	String
+Related Vertical	Education	String
+C. Experimentation process and metrics
+Observation point (horizontal view)	End device to Access code, Access node to edge node	Enumeration
+Observation point (vertical view)	cross-layer	String
+Type of Measurement (Measurement Family)	NFS, VR, MM, QF, IP, NSS	String
+Measurement Tools used	Prometheus exporter, tcpdump, xAPI LRS logger	String
+Measured indicators
++Name of metric and units	Network RTT (ms)	String
++Name of metric and units	Jitter (ms)	String
++Name of metric and units	Motion-to-Photon Latency (ms)	String
++Name of metric and units	Frame Rate (fps)	String
++Name of metric and units	Battery Level (%)	String
++Name of metric and units	Mission Success Rate (%)	String
++Name of metric and units	Time-to-Competence (seconds)	String
++Name of metric and units	Usability Score (SUS)	String
+
+
+  1.1	Annex 1 
+Observation points for measurements (5GPP Arch WG View on 5G Architecture)
+•	E2E Application layer (client or server side)
+•	End device to Access code
+•	DU to CU domain
+•	Access node to edge node
+•	Access node to network core
+•	Network core to Cloud
+
+  1.2	Annex 2
+The list of measurement families (3GPP 28.552):
+-	DRB (measurements related to Data Radio Bearer).
+-	RRC (measurements related to Radio Resource Control).
+-	UECNTX (measurements related to UE Context).
+-	RRU (measurements related to Radio Resource Utilization).
+-	RM (measurements related to Registration Management).
+-	SM (measurements related to Session Management).
+-	GTP (measurements related to GTP Management).
+-	IP (measurements related to IP Management).
+-	PA (measurements related to Policy Association).
+-	MM (measurements related to Mobility Management).
+-	VR (measurements related to Virtualized Resource).
+-	CARR (measurements related to Carrier).
+-	QF (measurements related to QoS Flow).
+-	AT (measurements related to Application Triggering).
+-	SMS (measurements related to Short Message Service).
+-	PEE (measurements related to Power, Energy and Environment).
+-	NFS (measurements related to NF service).
+-	PFD (measurements related to Packet Flow Description).
+-	RACH (measurements related to Random Access Channel).
+-	MR (measurements related to Measurement Report). 
+-	L1M (measurements related to Layer 1 Measurement). 
+-	NSS (measurements related to Network Slice Selection).
+-	PAG (measurements related to Paging). 
+-	NIDD (measurements related to Non-IP Data Delivery).
+-	EPP (measurements related to external parameter provisioning).
+-	TI (measurements related to traffic influence).
+-	CE (measurements related to Connection Establishment).
+-	SPP (measurements related to Service Parameter Provisioning).
+-	BDTP (measurements related to Background Data Transfer Policy).
+-	DM (measurements related to Data Management).
+-	AFQ (measurements related to AF session with QoS).
+-	UCM (measurements related to UE radio Capability Management).
+-	PAU (measurements related to Policy Authorization).
+-	EEX (measurements related to Event Exposure).
+-	SDM (measurements related to subscriber data management).
+-	PPV (measurements related to parameter provisioning).
+-	DIS (measurements related to discovery).
+-	LM Location Management (measurements related to Location Management).
+-	SP (measurement related to service provisioning).
+-	DANS (measurements related to Data Analytics Service).
+-	OEU (measurements related to Network and Service Operations for Energy Utilities).
+-	UESA (measurements related to member UE selection assistance).
+-	AE (measurements related to analytics exposure).
