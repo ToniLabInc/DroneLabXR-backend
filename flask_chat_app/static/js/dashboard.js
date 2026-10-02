@@ -48,12 +48,12 @@
             const frame = isSelected
                 ? 'ring-2 ring-indigo-500 border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40'
                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/40 hover:border-indigo-300';
-            let state;
-            if (!s.active) state = badge(escapeHtml(s.outcome || 'ended'), 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300');
-            else if (isReceiving(s)) state = badge('Live', 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300');
-            else state = badge('Idle', 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300');
+            let stateBadge;
+            if (!s.active) stateBadge = badge(escapeHtml(s.outcome || 'ended'), 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300');
+            else if (isReceiving(s)) stateBadge = badge('Live', 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300');
+            else stateBadge = badge('Idle', 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300');
             const badges = [
-                state,
+                stateBadge,
                 s.video_live ? badge('Video', 'bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-900/40 dark:text-rose-300') : '',
                 s.is_synthetic ? badge('Test', 'bg-amber-100 text-amber-800 border-amber-200') : '',
             ].join(' ');
