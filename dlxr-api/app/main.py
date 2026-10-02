@@ -8,6 +8,7 @@ Operators:        /api/runs, /api/reports, /xapi/failed, /metrics
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -31,15 +32,23 @@ log = logging.getLogger("dlxr-api")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-class _SkipProbeRequests(logging.Filter):
-    """Drop access-log lines of container healthchecks and Prometheus scrapes."""
+class _AccessLogFilter(logging.Filter):
+    """Drop access-log lines of container healthchecks and Prometheus scrapes, and hide
+    the MediaMTX hook secret (MediaMTX can only send it in the query string)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        return '"GET /health ' not in message and '"GET /metrics ' not in message
+        if '"GET /health ' in message or '"GET /metrics ' in message:
+            return False
+        if "secret=" in message and isinstance(record.args, tuple):
+            record.args = tuple(
+                re.sub(r"secret=[^&\s]*", "secret=***", arg) if isinstance(arg, str) else arg
+                for arg in record.args
+            )
+        return True
 
 
-logging.getLogger("uvicorn.access").addFilter(_SkipProbeRequests())
+logging.getLogger("uvicorn.access").addFilter(_AccessLogFilter())
 
 
 async def run_session_expiry(stop: asyncio.Event) -> None:

@@ -7,8 +7,10 @@ least once: that launch provides the course's line-item endpoint and the
 learner's LTI user id. The result is stored on the session (grade_status).
 """
 
+import asyncio
 import logging
 import uuid
+from collections import defaultdict
 from datetime import datetime, timezone
 
 from pylti1p3.assignments_grades import AssignmentsGradesService
@@ -25,6 +27,10 @@ from app.models.db import LtiLaunchContext, Session
 from app.services.metrics import GRADE_PUSHES
 
 log = logging.getLogger(__name__)
+
+# One push at a time per mission: two learners finishing the same mission at the
+# same moment must not both create that mission's gradebook column.
+_mission_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 SCOPE_LINEITEM = "https://purl.imsglobal.org/spec/lti-ags/scope/lineitem"
 SCOPE_SCORE = "https://purl.imsglobal.org/spec/lti-ags/scope/score"
@@ -84,7 +90,8 @@ async def push_session_grade(session_id: uuid.UUID) -> None:
             GRADE_PUSHES.labels(result="failed").inc()
         else:
             try:
-                await run_in_threadpool(_push, context, session.mission_id, session.score, session.outcome)
+                async with _mission_locks[session.mission_id]:
+                    await run_in_threadpool(_push, context, session.mission_id, session.score, session.outcome)
                 session.grade_status, session.grade_detail = "sent", None
                 GRADE_PUSHES.labels(result="sent").inc()
                 log.info("Grade sent to Moodle: session=%s mission=%s score=%s",
