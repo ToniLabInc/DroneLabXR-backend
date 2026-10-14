@@ -1,0 +1,6 @@
+session_id,learner,mission_id,run,network_profile,is_synthetic,started_at,ended_at,end_reason,outcome,score,duration_seconds,grade_status
+6f14483e-e142-4661-b8ba-a5d6d4b905a8,learner-0ca480dbd489,1,test-5g-embb-7,5g-embb,False,2026-10-14 11:59:41.550847+00:00,2026-10-14 12:01:03.467085+00:00,client,completed,89.90518188476562,81.916238,sent
+8ff882b2-eaa2-43b9-a3c0-c76c6282b8b7,learner-0ca480dbd489,2,test-5g-embb-7,5g-embb,False,2026-10-14 12:01:09.043120+00:00,2026-10-14 12:01:32.479123+00:00,client,completed,100.0,23.436003,sent
+3d43e7bb-6479-4fb3-be32-4b61221ffbd5,learner-0ca480dbd489,3,test-5g-embb-7,5g-embb,False,2026-10-14 12:01:37.255329+00:00,2026-10-14 12:02:02.567507+00:00,client,completed,100.0,25.312178,sent
+dac24f31-a84a-4187-93c6-beec2524b0f6,learner-0ca480dbd489,4,test-5g-embb-7,5g-embb,False,2026-10-14 12:02:06.761063+00:00,2026-10-14 12:02:27.556016+00:00,client,completed,60.000003814697266,20.794953,sent
+210cb1f1-475d-4d1e-9dbc-014de11abafd,learner-0ca480dbd489,5,test-5g-embb-7,5g-embb,False,2026-10-14 12:02:32.183479+00:00,2026-10-14 12:03:15.746963+00:00,client,completed,100.0,43.563484,sent
