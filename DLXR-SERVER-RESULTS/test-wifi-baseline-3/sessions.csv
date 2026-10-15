@@ -1,0 +1,5 @@
+session_id,learner,mission_id,run,network_profile,is_synthetic,started_at,ended_at,end_reason,outcome,score,duration_seconds,grade_status
+190db47d-f8b0-41cf-894a-2c51aab15cfb,learner-53e48730b754,2,test-wifi-baseline-3,wifi-baseline,False,2026-10-13 17:17:46.980421+00:00,2026-10-13 17:19:26.205360+00:00,client,completed,87.36693572998047,99.224939,sent
+8cb3402a-1bfb-40e7-bcce-cf33fcf5b9a0,learner-53e48730b754,3,test-wifi-baseline-3,wifi-baseline,False,2026-10-13 17:19:29.535037+00:00,2026-10-13 17:20:10.062026+00:00,client,completed,65.0,40.526989,sent
+80206d49-039c-4b48-8084-452898a84c2a,learner-53e48730b754,4,test-wifi-baseline-3,wifi-baseline,False,2026-10-13 17:20:13.354761+00:00,2026-10-13 17:20:30.776657+00:00,client,completed,20.0,17.421896,sent
+51000b9a-b38e-42c4-94ec-0d9c3a8871cc,learner-53e48730b754,5,test-wifi-baseline-3,wifi-baseline,False,2026-10-13 17:20:33.818226+00:00,2026-10-13 17:21:13.332500+00:00,client,completed,97.72402954101562,39.514274,sent

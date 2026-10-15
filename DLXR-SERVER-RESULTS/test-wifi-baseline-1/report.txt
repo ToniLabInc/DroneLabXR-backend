@@ -1,0 +1,28 @@
+KPI report  run=test-wifi-baseline-1  from=1970-01-01T00:00:00+00:00  to=9999-01-01T00:00:00+00:00  test data=excluded
+KPI   metric                                                                    measured unit         n   target  status
+KPI1  Network RTT median (server ping/pong on telemetry WebSocket)                106.64 ms         140  <=20.00  NOT met
+KPI1  Network RTT p95                                                             203.56 ms         140           
+KPI1  RTT probes without answer                                                     0.00 count      140           
+KPI2  Video RTP jitter median (MediaMTX, headset -> server)                         4.06 ms          58   <=5.00  met
+KPI2  Video RTP jitter p95                                                          6.84 ms          58           
+KPI2  RTT variation (mean |delta| of consecutive probes)                           15.51 ms         134           
+KPI3  Motion-to-photon median (headset OpenXR runtime)                                 - ms           0  <=25.00  no data
+KPI3  Motion-to-photon p95                                                             - ms           0  <=35.00  no data
+KPI3  MTP samples without a declared measurement method                             0.00 count        0           
+KPI4  Mission success rate (sessions, mission 2)                                   33.33 %            3  >=80.00  NOT met
+KPI4  Learners who completed mission 2                                            100.00 %            1           
+KPI4  Ended sessions with unreported outcome (excluded)                             0.00 count        0           
+KPI5  Time-to-competence median (mission 1, play time until first completion)          - min          0  <=25.00  no data
+KPI5  Time-to-competence mean                                                          - min          0           
+KPI5  Learners who attempted the mission                                            0.00 count        0           
+KPI6  SUS score mean                                                                   - points       0  >=80.00  no data
+KPI6  SUS score median                                                                 - points       0           
+APP   Frame rate median (headset)                                                  69.85 fps        190           
+APP   Frame rate 5th percentile (headset)                                          43.84 fps        190           
+VIDEO Video bitrate median (MediaMTX)                                            1988.00 kbit/s      52           
+VIDEO Video packet loss median (MediaMTX)                                           0.00 %           52           
+DATA  Sessions in scope                                                             6.00 count        6           
+DATA  Sessions ended                                                                6.00 count        6           
+DATA  Sessions with RTT probes                                                      6.00 count        6           
+DATA  Sessions with video samples                                                   6.00 count        6           
+DATA  Sessions with motion-to-photon data                                           0.00 count        6           
